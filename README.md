@@ -2,6 +2,8 @@
 
 A side-on night walk on the coast at Yngsjö, Hanöbukten, in pixel art. This is a test of one loop: rest, the sand moves, find a light, carry a drowned sailor to the kyrkogård. There is no combat, no health and no jumping.
 
+Play it at <https://a403.space/sandflykt/>. A push to `main` tests, builds and deploys it with GitHub Actions.
+
 ## Run
 
 ```
