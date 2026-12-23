@@ -37,12 +37,29 @@ export const BUNKER = {
 
 export const MOVE = {
   walk: 4.2,
+  run: 6.8,
+  winded: 2.4, // after a run to the last breath
   carry: 2.5, // at weight 1, on the flat
   carryWeightExp: 0.5, // speed is divided by weight ^ this
   maxSlope: 0.75, // rise over run, uphill
   slopeLook: 0.4,
+  uphillSlow: 0.42, // share of speed lost on the steepest slope that can be climbed
+  downhillGain: 0.25, // share gained on a slope as steep the other way
   wadeSlow: 0.5, // share of speed lost at drowning depth
-  accel: 14,
+  runDepth: 0.35, // no running or jumping in deeper water than this
+  accel: 24, // setting off
+  brake: 36, // stopping and turning round
+  carryAccel: 14, // both, under his weight
+};
+
+// A hop of about half a metre. It keeps the speed the player had.
+export const JUMP = {
+  speed: 4.6, // upwards at the start
+  gravity: 22,
+  cut: 2, // letting go early leaves no more upward speed than this
+  early: 0.12, // a press this long before landing still counts
+  steer: 8, // change of speed in the air
+  breath: 5,
 };
 
 export const DEPTH = {
@@ -61,6 +78,10 @@ export const BREATH = {
   drain: 2.7, // per second walking, times weight
   uphill: 2.2, // extra share per unit of uphill slope
   recover: 17, // per second standing still
+  recoverWalk: 7, // per second walking with nothing on the back
+  run: 9, // per second running
+  runFrom: 20, // a run cannot start with less than this
+  windedUntil: 40, // the player walks slowly until there is this much again
 };
 
 export const RANGE = {

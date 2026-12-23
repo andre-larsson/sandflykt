@@ -101,11 +101,13 @@ export async function openPage({ width = 1440, height = 810, dpr = 1, touch = fa
       await wait(50);
     }
     await run('document.fonts.ready.then(() => 1)');
-    const KEY = { ArrowLeft: 37, ArrowRight: 39, KeyE: 69, KeyN: 78 };
+    const KEY = { ArrowLeft: 37, ArrowRight: 39, KeyE: 69, KeyN: 78, ShiftLeft: 16 };
     return {
       run,
       problems,
       key: (type, code) => send('Input.dispatchKeyEvent', { type: type === 'down' ? 'rawKeyDown' : 'keyUp', code, key: code, windowsVirtualKeyCode: KEY[code] }),
+      // One finger down at x, y, or up again.
+      touch: (type, x, y) => send('Input.dispatchTouchEvent', { type: type === 'down' ? 'touchStart' : 'touchEnd', touchPoints: type === 'down' ? [{ x, y }] : [] }),
       async shot(file) {
         const { data } = await send('Page.captureScreenshot', { format: 'png' });
         writeFileSync(file, Buffer.from(data, 'base64'));

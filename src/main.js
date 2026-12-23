@@ -49,6 +49,7 @@ function start() {
   });
   input.button(ui.buttons.left, 'left');
   input.button(ui.buttons.right, 'right');
+  input.button(ui.buttons.jump, 'jump');
   input.button(ui.buttons.interact, 'interact');
   ui.buttons.notebook.addEventListener('click', toggleNotebook);
   ui.close.addEventListener('click', toggleNotebook);

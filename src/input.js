@@ -1,4 +1,5 @@
-// Keyboard and touch, reduced to held left/right/interact plus a notebook toggle.
+// Keyboard and touch, reduced to held left/right/run/jump/interact plus a notebook toggle.
+// Running is Shift, or a direction pressed twice quickly and held the second time.
 
 const KEYS = {
   ArrowLeft: 'left',
@@ -6,29 +7,53 @@ const KEYS = {
   ArrowRight: 'right',
   KeyD: 'right',
   KeyE: 'interact',
-  Space: 'interact',
+  Space: 'jump',
+  ArrowUp: 'jump',
+  KeyW: 'jump',
+  ShiftLeft: 'run',
+  ShiftRight: 'run',
 };
+const DOUBLE = 320; // ms between two presses that count as one double press
 
 export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
   const held = new Set(); // sources: key codes and touch button names
-  const down = { left: 0, right: 0, interact: 0 };
-  let tapped = false; // an interact press shorter than one simulation step
+  const down = { left: 0, right: 0, interact: 0, run: 0, jump: 0 };
+  const tapped = { interact: false, jump: false }; // presses shorter than one simulation step
+  let last = { action: null, at: 0 }; // the latest press of a direction
+  let dash = null; // the direction that was pressed twice, while it is held
+  const shown = {}; // touch buttons by action, to show which one runs
 
+  const show = () => {
+    for (const [action, el] of Object.entries(shown)) el.classList.toggle('run', dash === action);
+  };
   const press = (source, action) => {
     onFirstInput();
     if (held.has(source)) return;
     held.add(source);
     down[action] += 1;
-    if (action === 'interact') tapped = true;
+    if (action in tapped) tapped[action] = true;
+    if (action === 'left' || action === 'right') {
+      const now = performance.now();
+      if (last.action === action && now - last.at < DOUBLE) dash = action;
+      else if (dash !== action) dash = null;
+      last = { action, at: now };
+      show();
+    }
   };
   const release = (source, action) => {
     if (!held.delete(source)) return;
     down[action] -= 1;
+    if (action === dash && down[action] === 0) {
+      dash = null;
+      show();
+    }
   };
   const releaseAll = () => {
     held.clear();
-    down.left = down.right = down.interact = 0;
-    tapped = false;
+    down.left = down.right = down.interact = down.run = down.jump = 0;
+    tapped.interact = tapped.jump = false;
+    dash = null;
+    show();
   };
 
   window.addEventListener('keydown', (e) => {
@@ -62,6 +87,7 @@ export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
     releaseAll,
     // Hooks a touch button to an action.
     button(el, action) {
+      shown[action] = el;
       const end = (e) => {
         el.classList.remove('held');
         release(`touch-${action}-${e.pointerId}`, action);
@@ -79,8 +105,14 @@ export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
     },
     // Read once per simulation step.
     read() {
-      const input = { left: down.left > 0, right: down.right > 0, interact: down.interact > 0 || tapped };
-      tapped = false;
+      const input = {
+        left: down.left > 0,
+        right: down.right > 0,
+        run: down.run > 0 || dash !== null,
+        jump: down.jump > 0 || tapped.jump,
+        interact: down.interact > 0 || tapped.interact,
+      };
+      tapped.interact = tapped.jump = false;
       return input;
     },
   };

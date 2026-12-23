@@ -216,6 +216,10 @@
       #touch button.held {
         background: #37496c;
       }
+      #touch button.run {
+        background: #566b91;
+        box-shadow: var(--frame), inset 0 0 0 calc(2 * var(--px)) var(--ink);
+      }
       #touch button svg {
         width: calc(11 * 1.5 * var(--px));
         height: calc(11 * 1.5 * var(--px));
@@ -230,10 +234,13 @@
         opacity: 1;
         color: var(--ink);
       }
+      /* The notebook is not for the thumbs: it sits in the top corner. */
       #touch .book {
+        position: fixed;
+        top: max(14px, env(safe-area-inset-top));
+        right: max(18px, env(safe-area-inset-right));
         width: 52px;
         height: 52px;
-        align-self: flex-end;
       }
       .touch #touch {
         display: flex;

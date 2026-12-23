@@ -90,6 +90,22 @@ const HEAVY = [
   [24, 34],
 ];
 
+// Running: a longer reach, the heel high behind, and both feet off the ground
+// between the steps.
+const RUN = [
+  [44, 12],
+  [26, 26],
+  [4, 16],
+  [-20, 8],
+  [-38, 24],
+  [-22, 82],
+  [14, 96],
+  [40, 54],
+];
+const RUN_LIFT = [2, 0, 0, 1];
+// Pixels of ground covered by one double step.
+const STRIDE = { walk: 35, run: 58, heavy: 26 };
+
 export function createPuppets(art) {
   const spec = (p) => ({
     ...p,
@@ -312,6 +328,8 @@ export function createPuppets(art) {
   let lastX = null;
   let lean = 0;
   let still = 0;
+  let wasUp = false;
+  let landed = 9; // seconds since the feet came down from a jump
 
   return {
     bmp,
@@ -329,28 +347,50 @@ export function createPuppets(art) {
       const p = s.player;
       const moved = lastX === null ? 0 : Math.abs(p.x - lastX);
       lastX = p.x;
-      if (moved < 1) stride += (moved * 20) / (p.carrying ? 26 : 35);
+      // Winded, the player walks like someone with a weight on the back.
+      const heavy = p.carrying || p.winded;
+      const running = p.running && !heavy;
+      const up = p.air > 0;
+      landed = up ? 0 : wasUp ? dt : landed + dt;
+      wasUp = up;
+      if (moved < 1 && !up) stride += (moved * 20) / (heavy ? STRIDE.heavy : running ? STRIDE.run : STRIDE.walk);
       const walking = Math.abs(p.vx) > 0.2;
       still = walking ? 0 : still + dt;
       if (!walking) stride = Math.round(stride * 2) / 2; // stop with the feet nearly together
-      const cycle = p.carrying ? HEAVY : WALK;
+      const cycle = heavy ? HEAVY : running ? RUN : WALK;
       const i = Math.floor((((stride % 1) + 1) % 1) * 8);
       const spent = 1 - p.breath / BREATH.max;
 
       // The back says how much breath is left.
-      const goal = p.carrying ? 0.3 + 0.55 * spent : 0.16 * spent;
+      const goal = p.carrying ? 0.3 + 0.55 * spent : (p.winded ? 0.2 : 0) + 0.16 * spent;
       lean += (goal - lean) * Math.min(1, dt * 8);
       const puff = still > 0.15 && spent > 0.12 ? Math.sin(s.time * (3.4 + 2.4 * spent)) : 0;
-      const pose = { lean: lean + (walking && !p.carrying ? 0.07 : 0), sag: puff > 0.2 ? 1 : 0, hold: p.light };
+      const forward = !walking || p.carrying ? 0 : running ? 0.24 : 0.07;
+      const pose = { lean: lean + forward, sag: puff > 0.2 ? 1 : 0, hold: p.light };
       if (walking) pose.legs = [cycle[i], cycle[(i + 4) & 7]];
       else if (p.carrying) pose.legs = [[14 + 8 * spent, 22 + 12 * spent], [-10, 12 + 8 * spent]];
       else pose.legs = [[3, 2], [-4, 2]];
+      if (walking && running) pose.lift = RUN_LIFT[i & 3];
       const swing = walking ? Math.cos(((i + 0.5) / 8) * Math.PI * 2) : 0;
-      const a = swing * 24 * RAD;
+      const a = swing * (running ? 40 : 24) * RAD;
+      // A runner's elbows are bent.
+      const bend = !walking ? 0.23 : running ? 1.35 : 0.48;
       pose.arms = [
-        [-a + pose.lean * 0.3, -a + 0.18 + (walking ? 0.3 : 0.05)],
-        [a + pose.lean * 0.3, a + 0.18 + (walking ? 0.3 : 0.05)],
+        [-a + pose.lean * 0.3, -a + bend],
+        [a + pose.lean * 0.3, a + bend],
       ];
+      if (up) {
+        // Knees up on the way up, legs reaching for the ground on the way down.
+        const rising = p.vy > 0.8;
+        pose.lean = lean + (walking ? 0.16 : 0.04);
+        pose.lift = 0;
+        pose.legs = rising ? [[46, 84], [-24, 34]] : [[26, 30], [-16, 22]];
+        pose.arms = rising ? [[0.9, 1.9], [-0.7, -0.1]] : [[0.6, 1.1], [-0.9, -0.5]];
+      } else if (landed < 0.1) {
+        // The knees take the landing.
+        pose.sag = 1;
+        if (!walking) pose.legs = [[24, 44], [-6, 40]];
+      }
       if (p.light) pose.arms[0] = [0.35 + lean * 0.5 - a * 0.15, 1.75 + lean * 0.35 - a * 0.1];
       pose.swing = swing;
       if (p.carrying) pose.arms[1] = [0.5 + lean, 1.5 + lean * 0.6];

@@ -1,6 +1,6 @@
 # Sandflykt (prototype)
 
-A side-on night walk on the coast at Yngsjö, Hanöbukten, in pixel art. This is a test of one loop: rest, the sand moves, find a light, carry a drowned sailor to the kyrkogård. There is no combat, no health and no jumping.
+A side-on night walk on the coast at Yngsjö, Hanöbukten, in pixel art. This is a test of one loop: rest, the sand moves, find a light, carry a drowned sailor to the kyrkogård. There is no combat and no health.
 
 Play it at <https://a403.space/sandflykt/>. A push to `main` tests, builds and deploys it with GitHub Actions.
 
@@ -24,8 +24,10 @@ npm run art      # fits and packs the art again (needs Python with Pillow, numpy
 | | Keyboard | Touch |
 |---|---|---|
 | Walk | Left/Right or A/D | Arrow buttons |
-| Interact | E or Space | Hand button |
-| Notebook | N or Tab | Page button |
+| Run | Hold Shift, or press a direction twice and hold it | Tap an arrow twice and hold it |
+| Jump | Space, Up or W | Up button |
+| Interact | E | Hand button |
+| Notebook | N or Tab | Page button, top corner |
 
 The notebook pauses the game.
 
@@ -45,7 +47,12 @@ The radio can be skipped by a player who already knows the rule.
 
 - The sand changes every night, whether you rested or drowned. Odd nights are state 1 and even nights are state 2.
 - He walks up out of the sea as the first evening gets dark (about 50 seconds). On later nights he is there from the start.
-- Breath at zero means a fall. He is then back in the surf, and you get up where you fell.
+- Running costs breath. Walking gives it back slowly and standing still gives it back fast. A bar over your head shows it while some is missing.
+- A run to the last breath leaves you walking slowly until some of it is back.
+- You cannot run with him on your back, in the bunker, in water over the ankles or in the pines without a light.
+- Sand slows you uphill and carries you downhill.
+- A jump is a hop of half a metre that keeps your speed and costs a little breath. Hold the key for the whole height. Down a dune it carries much further. You cannot jump with him on your back, in the bunker, in water over the ankles or when out of breath, and steep sand stops a jump as it stops a walk.
+- Breath at zero under his weight means a fall. He is then back in the surf, and you get up where you fell.
 - Deep water drowns you. Your amber stays at that place until you fetch it or drown again.
 - The beach amber is laid out again every night.
 

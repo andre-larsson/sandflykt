@@ -30,6 +30,7 @@ export const strings = {
     stone: 'A vätteljus.',
     carry: 'He climbs up and holds on.',
     fell: 'You fall. He is back in the surf.',
+    winded: 'Out of breath.',
     dropTaken: 'Your amber.',
   },
 
@@ -68,8 +69,9 @@ export const strings = {
   key: { interact: 'E' },
 
   touch: {
-    left: 'Walk left',
-    right: 'Walk right',
+    left: 'Walk left. Tap twice and hold to run',
+    right: 'Walk right. Tap twice and hold to run',
+    jump: 'Jump',
     interact: 'Do',
     notebook: 'Notebook',
   },

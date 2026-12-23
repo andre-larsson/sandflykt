@@ -1,7 +1,7 @@
 // The whole game, without a screen. No three.js and no DOM in here.
 // Text is never stored, only ids; src/strings.js has the words.
 
-import { AMBER, BREATH, BUNKER, CARRY, DEPTH, MOVE, PLACE, RADIO, RANGE, TIME, WORLD } from './tuning.js';
+import { AMBER, BREATH, BUNKER, CARRY, DEPTH, JUMP, MOVE, PLACE, RADIO, RANGE, TIME, WORLD } from './tuning.js';
 import { groundHeight, slopeAhead, waterDepth } from './terrain.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -29,10 +29,14 @@ export function createSim() {
       x: PLACE.restX,
       y: 0,
       vx: 0,
+      vy: 0,
+      air: 0, // height of the feet over the ground, in a jump
       facing: 1,
       inside: false,
       light: false,
       carrying: false,
+      running: false,
+      winded: false, // ran to the last breath, and walks slowly until some is back
       breath: BREATH.max,
       amber: 0,
       deaths: 0,
@@ -48,6 +52,8 @@ export function createSim() {
 
   let sandSeen = 1;
   let interactHeld = false;
+  let jumpHeld = false;
+  let jumpWait = 0; // seconds a press of the jump key is still good for
 
   const knows = (id) => s.notes.some((n) => n.id === id);
   const note = (id, extra) => s.notes.push({ id, night: s.night, ...extra });
@@ -64,7 +70,7 @@ export function createSim() {
 
   function settle() {
     const p = s.player;
-    p.y = p.inside ? BUNKER.floorY : groundHeight(p.x, s.sand);
+    p.y = (p.inside ? BUNKER.floorY : groundHeight(p.x, s.sand)) + p.air;
     const v = s.vaskare;
     if (v.state === 'surf') {
       const k = smooth(TIME.vaskareFrom, TIME.vaskareTo, s.dark);
@@ -84,8 +90,12 @@ export function createSim() {
     s.dark = 1;
     p.x = PLACE.restX;
     p.vx = 0;
+    p.vy = 0;
+    p.air = 0;
     p.facing = -1;
     p.inside = false;
+    p.running = false;
+    p.winded = false;
     p.breath = BREATH.max;
     s.radio.on = false;
     s.wokeFrom = from;
@@ -119,6 +129,7 @@ export function createSim() {
   function findPrompt() {
     if (s.phase !== 'play') return null;
     const p = s.player;
+    if (p.air > 0) return null;
     const near = (x, r = RANGE.interact) => Math.abs(p.x - x) <= r;
 
     if (p.carrying) {
@@ -225,15 +236,42 @@ export function createSim() {
     if (dir !== 0) p.facing = dir;
 
     const weight = p.carrying ? weightAt(p.x) : 1;
-    let top = p.carrying ? MOVE.carry / Math.pow(weight, MOVE.carryWeightExp) : MOVE.walk;
-    if (!p.inside) {
-      const depth = waterDepth(p.x, s.sand, WORLD.seaLevel);
-      top *= 1 - MOVE.wadeSlow * clamp(depth / DEPTH.drown, 0, 1);
+    const depth = p.inside ? 0 : waterDepth(p.x, s.sand, WORLD.seaLevel);
+    // Running: not under his weight, not in the bunker, not through water and
+    // not among the pines without a light. It needs some breath to start.
+    const canRun = !p.carrying && !p.inside && !p.winded && depth <= MOVE.runDepth && (p.light || p.x >= PLACE.pinesEast);
+    p.running = !!input.run && dir !== 0 && canRun && (p.running || p.breath >= BREATH.runFrom);
+
+    // Jumping: the same places as running, but the dark pines too.
+    let inAir = p.air > 0;
+    if (!inAir && jumpWait > 0 && !p.carrying && !p.inside && !p.winded && depth <= MOVE.runDepth && p.breath >= JUMP.breath) {
+      p.vy = JUMP.speed;
+      p.breath -= JUMP.breath;
+      jumpWait = 0;
+      inAir = true;
     }
 
+    let top = MOVE.walk;
+    if (p.carrying) top = MOVE.carry / Math.pow(weight, MOVE.carryWeightExp);
+    else if (p.running) top = MOVE.run;
+    else if (p.winded) top = MOVE.winded;
+    if (!p.carrying && !p.inside && !inAir && dir !== 0) {
+      // Sand gives way uphill and carries the player downhill.
+      const k = clamp(slopeAhead(p.x, dir, s.sand, MOVE.slopeLook) / MOVE.maxSlope, -1, 1);
+      top *= k > 0 ? 1 - MOVE.uphillSlow * k : 1 - MOVE.downhillGain * k;
+    }
+    if (!inAir) top *= 1 - MOVE.wadeSlow * clamp(depth / DEPTH.drown, 0, 1);
+
     const want = dir * top;
-    const dv = MOVE.accel * dt;
-    p.vx += clamp(want - p.vx, -dv, dv);
+    const slowing = want === 0 || want * p.vx < 0 || Math.abs(want) < Math.abs(p.vx);
+    if (!inAir) {
+      const dv = (p.carrying ? MOVE.carryAccel : slowing ? MOVE.brake : MOVE.accel) * dt;
+      p.vx += clamp(want - p.vx, -dv, dv);
+    } else if (dir !== 0 && (want * p.vx < 0 || !slowing)) {
+      // In the air the speed stays, and can only be steered a little.
+      const dv = JUMP.steer * dt;
+      p.vx += clamp(want - p.vx, -dv, dv);
+    }
 
     const going = Math.sign(p.vx);
     let uphill = 0;
@@ -262,14 +300,33 @@ export function createSim() {
     }
 
     const moved = x !== p.x;
+    if (inAir) {
+      // The ground may fall away under a jump, or come up to meet it.
+      if (!input.jump && p.vy > JUMP.cut) p.vy = JUMP.cut;
+      const height = groundHeight(p.x, s.sand) + p.air + p.vy * dt;
+      p.vy -= JUMP.gravity * dt;
+      p.air = height - groundHeight(x, s.sand);
+      if (p.air <= 0) {
+        p.air = 0;
+        p.vy = 0;
+      }
+      uphill = 0;
+    }
     p.x = x;
 
-    if (p.carrying && moved) {
-      p.breath -= BREATH.drain * weight * (1 + BREATH.uphill * Math.max(0, uphill)) * dt;
-    } else if (!moved || !p.carrying) {
-      p.breath += BREATH.recover * dt;
-    }
+    const steep = 1 + BREATH.uphill * Math.max(0, uphill);
+    if (p.carrying && moved) p.breath -= BREATH.drain * weight * steep * dt;
+    else if (p.running && moved) p.breath -= BREATH.run * steep * dt;
+    else if (!inAir) p.breath += (moved ? BREATH.recoverWalk : BREATH.recover) * dt;
     p.breath = clamp(p.breath, 0, BREATH.max);
+
+    if (p.running && p.breath === 0) {
+      p.running = false;
+      p.winded = true;
+      say('winded');
+    } else if (p.winded && p.breath >= BREATH.windedUntil) {
+      p.winded = false;
+    }
 
     if (p.carrying && p.breath === 0) {
       dropHim();
@@ -280,10 +337,10 @@ export function createSim() {
       return;
     }
 
-    if (!p.inside) {
-      const depth = waterDepth(p.x, s.sand, WORLD.seaLevel);
-      if (depth >= DEPTH.drown) drown();
-      else if (depth >= DEPTH.warn && p.vx > 0) say('deep');
+    if (!p.inside && p.air === 0) {
+      const here = waterDepth(p.x, s.sand, WORLD.seaLevel);
+      if (here >= DEPTH.drown) drown();
+      else if (here >= DEPTH.warn && p.vx > 0) say('deep');
     }
   }
 
@@ -296,7 +353,8 @@ export function createSim() {
     else noteOnce('sandBack');
   }
 
-  // input: { left, right, interact } as held keys. A held interact acts once.
+  // input: { left, right, run, jump, interact } as held keys. A held interact
+  // acts once, and so does a held jump.
   function step(input, dt) {
     s.time += dt;
     s.phaseT += dt;
@@ -306,9 +364,12 @@ export function createSim() {
     }
     const pressed = !!input.interact && !interactHeld;
     interactHeld = !!input.interact;
+    jumpWait = input.jump && !jumpHeld ? JUMP.early : Math.max(0, jumpWait - dt);
+    jumpHeld = !!input.jump;
 
     if (s.phase !== 'ended') s.dark = Math.min(1, s.dark + ((1 - TIME.dusk0) * dt) / TIME.duskLen);
 
+    if (s.phase !== 'play') s.player.running = false;
     if (s.phase === 'play') {
       const prompt = pressed ? findPrompt() : null;
       if (prompt) interact(prompt);
@@ -337,6 +398,8 @@ export function createSim() {
     teleport(x, inside = false) {
       s.player.x = x;
       s.player.vx = 0;
+      s.player.vy = 0;
+      s.player.air = 0;
       s.player.inside = inside;
       settle();
     },
