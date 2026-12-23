@@ -1,7 +1,7 @@
 // The rules of the rooms, without a screen. No DOM in here. Text is never
 // stored, only ids; src/strings.js has the words.
 
-import { BOARDS, BODY, BREATH, GRAB, HEARTS, HEAVE, HIM, MOVE, SPEAR, TILE, TIME } from './tuning.js';
+import { BOARDS, BODY, BREATH, GRAB, HEARTS, HEAVE, HIM, MOVE, ROPE, SPEAR, TILE, TIME } from './tuning.js';
 import { ROOMS } from './maps.js';
 import { createWorld } from './world.js';
 
@@ -26,11 +26,13 @@ export function createRooms(rooms = ROOMS, seed = 1) {
       vx: 0,
       vy: 0,
       facing: -1,
-      mode: 'free', // free | ladder | heave
+      mode: 'free', // free | ladder | rope | heave
       grounded: true,
       crawl: false,
       heave: null, // { t, time, x0, y0, x1, y1 }
-      spear: false,
+      spear: false, // in the hand
+      rope: false,
+      cast: null, // { t, thrown }: throwing the spear upwards
       thrust: null, // { t, done }
       grab: null, // { t, grip, last, side }
       safe: 0,
@@ -41,11 +43,17 @@ export function createRooms(rooms = ROOMS, seed = 1) {
     // and search | look while he has lost the player
     him: { x: home.x, y: home.y, facing: 1, state: 'still', t: 0, hits: HIM.hits, aim: 'high', seenX: home.x, lost: 0, goal: home.x, wait: 0, stoops: false },
     spear: { ...marks.T },
+    rope: { ...marks.R },
+    // The spear on its rope: up | stuck | back. x is where the rope hangs, y the
+    // point of the spear, top the beam's, dir the way the beam's end points.
+    line: null,
     boards: {}, // hits taken, by cell
     message: null, // { id, t }
     hint: null,
     events: [], // { id, x, y, dir }: what happened and where, for sound and effects; emptied by the reader
-    stats: { time: 0, grabs: 0, lost: 0, deaths: 0 },
+    // roped: when the rope was found. trail and throws show where a player went
+    // from there, for whoever watches them play.
+    stats: { time: 0, grabs: 0, lost: 0, deaths: 0, roped: null, trail: [], throws: [] },
   };
   const p = s.player;
   const h = s.him;
@@ -110,6 +118,7 @@ export function createRooms(rooms = ROOMS, seed = 1) {
     if (k < 1) return;
     p.mode = 'free';
     p.heave = null;
+    pullBack(); // up on the beam, with the spear
     p.grounded = true;
     p.crawl = !canStand();
   }
@@ -135,10 +144,12 @@ export function createRooms(rooms = ROOMS, seed = 1) {
     p.vy = dir * MOVE.climb;
     const before = p.y;
     const hit = world.moveY(p, p.vy * dt, BODY.crawl, BODY.ladderHalf, true);
-    if (world.at(c, world.row(p.y + 0.3)) === 'X') {
-      setPhase('done');
-      event('done');
-      return;
+    // A hatch over the ladder is unbolted from here, and stays open.
+    const over = world.row(p.y + BODY.crawl + 0.05);
+    if (hit === 'ceiling' && world.at(c, over) === 'D') {
+      world.set(c, over, 'H');
+      event('hatch', { x: middle, y: world.topOf(over) });
+      say('hatch');
     }
     const top = dir > 0 && !world.ladder(c, world.row(p.y));
     if (top) p.y = world.topOf(world.row(before));
@@ -155,6 +166,113 @@ export function createRooms(rooms = ROOMS, seed = 1) {
     }
   }
 
+  // ---- the rope ----
+
+  function startCast() {
+    p.cast = { t: 0, thrown: false };
+    p.thrust = null;
+    thrustWait = 0;
+  }
+
+  function stepCast(dt) {
+    const v = p.cast;
+    v.t += dt;
+    if (!v.thrown && v.t >= ROPE.ready) {
+      v.thrown = true;
+      p.spear = false;
+      const beam = world.beamOver(p.x, p.y, ROPE.reach, ROPE.aside, BODY.stand, BODY.half);
+      const y = p.y + BODY.stand;
+      // Without a beam it goes up to the first thing in the way.
+      let to = p.y + ROPE.reach;
+      const c = world.col(p.x);
+      for (let r = world.row(y); world.topOf(r) - TILE < to; r--) {
+        if (world.solid(c, r)) {
+          to = world.topOf(r) - TILE;
+          break;
+        }
+      }
+      s.line = beam ? { state: 'up', x: beam.x, y, to: beam.top - TILE / 2, top: beam.top, dir: beam.dir, foot: p.y } : { state: 'up', x: p.x, y, to: Math.max(y, to), top: null, dir: p.facing, foot: p.y };
+      s.stats.throws.push({ room: s.room, x: +p.x.toFixed(1), stuck: !!beam, t: +s.stats.time.toFixed(1) });
+      event('throw', { y });
+    }
+    if (v.t >= ROPE.ready + ROPE.after) p.cast = null;
+  }
+
+  function pullBack() {
+    if (!s.line || s.line.state === 'back') return;
+    s.line.state = 'back';
+    if (p.mode === 'rope') p.mode = 'free';
+    event('pull', { x: s.line.x, y: s.line.y });
+  }
+
+  function stepLine(dt) {
+    const l = s.line;
+    if (l.state === 'up') {
+      l.y = Math.min(l.to, l.y + ROPE.speed * dt);
+      if (l.y < l.to) return;
+      if (l.top !== null) {
+        l.state = 'stuck';
+        s.freeze = TIME.freeze * 0.6;
+        event('stick', { x: l.x - l.dir * BODY.half, y: l.y, dir: -l.dir });
+      } else {
+        if (l.to < l.foot + ROPE.reach - 0.01) event('clank', { x: l.x, y: l.y });
+        l.state = 'back';
+      }
+    } else if (l.state === 'stuck') {
+      if (Math.abs(p.x - l.x) > ROPE.leave || world.roomAt(p.x, p.y + 0.4)?.id !== world.roomAt(l.x, l.foot + 0.4)?.id) pullBack();
+    } else {
+      // To the hand, wherever it is by now.
+      const [dx, dy] = [p.x - l.x, p.y + 1 - l.y];
+      const way = Math.hypot(dx, dy);
+      const step = ROPE.speed * 1.3 * dt;
+      if (way <= step) {
+        [l.x, l.y] = [p.x, p.y + 1];
+        // Under a low ceiling it is back before the arms are down.
+        if (p.cast) return;
+        s.line = null;
+        p.spear = true;
+        event('catch');
+      } else {
+        l.x += (dx / way) * step;
+        l.y += (dy / way) * step;
+      }
+    }
+  }
+
+  function takeRope(input) {
+    const l = s.line;
+    if (!input.up || l?.state !== 'stuck' || Math.abs(p.x - l.x) > ROPE.take || p.y < l.foot - 0.2 || p.y > l.top - ROPE.heaveAt) return false;
+    if (!world.clear(p.x, l.x, p.y + 0.5)) return false;
+    p.mode = 'rope';
+    p.crawl = false;
+    p.vx = p.vy = 0;
+    p.facing = -l.dir;
+    return true;
+  }
+
+  function stepRope(input, dt) {
+    const l = s.line;
+    if (!l || l.state !== 'stuck') {
+      p.mode = 'free';
+      return;
+    }
+    p.x += clamp(l.x - p.x, -3 * dt, 3 * dt);
+    const dir = (input.up ? 1 : 0) - (input.down ? 1 : 0);
+    p.vy = dir * ROPE.climb;
+    const hit = world.moveY(p, p.vy * dt, BODY.stand, BODY.ladderHalf);
+    if (dir > 0 && p.y >= l.top - ROPE.heaveAt && p.x === l.x) {
+      if (startHeave(-l.dir)) return;
+      p.y = l.top - ROPE.heaveAt;
+    }
+    const side = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    if ((dir < 0 && hit === 'floor') || jumpWait > 0 || (side !== 0 && dir === 0)) {
+      jumpWait = 0;
+      p.mode = 'free';
+      p.vy = 0;
+      p.grounded = hit === 'floor';
+    }
+  }
+
   // He is in the way, also while he lies there. Only a miss takes him past.
   function blockedByHim(x) {
     if (['on', 'down', 'lunge'].includes(h.state) || Math.abs(h.y - p.y) > HIM.level) return false;
@@ -168,9 +286,20 @@ export function createRooms(rooms = ROOMS, seed = 1) {
     if (p.grab) stepGrab(dir, dt);
     if (s.phase !== 'play') return;
 
-    if (!p.thrust && !p.grab) {
+    // Up and thrust throws, whichever is pressed first.
+    if (p.rope && p.spear && !p.grab && !p.cast && p.grounded && !p.crawl && input.up && (thrustWait > 0 || (p.thrust && p.thrust.t < SPEAR.ready && !p.thrust.done))) startCast();
+    else if (thrustWait > 0 && s.line?.state === 'stuck') {
+      thrustWait = 0;
+      pullBack();
+    }
+
+    if (!p.thrust && !p.grab && !p.cast) {
       if (dir !== 0) p.facing = dir;
-      if (takeLadder(input)) return;
+      if (takeRope(input) || takeLadder(input)) return;
+      if (input.down && p.grounded && world.at(world.col(p.x), world.row(p.y - 0.1)) === 'D' && s.message?.id !== 'bolted') {
+        say('bolted');
+        event('bolted');
+      }
       const low = p.grounded && input.down;
       if (low) p.crawl = true;
       else if (p.crawl && canStand()) p.crawl = false;
@@ -184,8 +313,12 @@ export function createRooms(rooms = ROOMS, seed = 1) {
       stepThrust(dt);
       dir = 0; // the feet stay put
     }
+    if (p.cast) {
+      stepCast(dt);
+      dir = 0;
+    }
 
-    const free = !p.thrust && !p.grab && !p.crawl;
+    const free = !p.thrust && !p.grab && !p.cast && !p.crawl;
     if (free && (jumpWait > 0 || input.jump || input.up) && dir !== 0 && !world.free(p.x + dir * EDGE, p.y, BODY.stand, BODY.half) && startHeave(dir)) {
       jumpWait = 0;
       return;
@@ -343,6 +476,7 @@ export function createRooms(rooms = ROOMS, seed = 1) {
     if (p.crawl !== (h.aim === 'low') || !canStand()) return;
     p.grab = { t: 0, grip: 1, last: 0, side: -h.facing };
     p.thrust = null;
+    p.cast = null;
     p.crawl = false;
     p.vx = 0;
     s.stats.grabs += 1;
@@ -486,7 +620,9 @@ export function createRooms(rooms = ROOMS, seed = 1) {
   // ---- all of it ----
 
   function wakeUp() {
-    Object.assign(p, { ...marks.W, vx: 0, vy: 0, facing: -1, mode: 'free', grounded: true, crawl: false, heave: null, thrust: null, grab: null, safe: 0, breath: BREATH.max, hearts: HEARTS });
+    if (s.line) p.spear = true;
+    s.line = null;
+    Object.assign(p, { ...marks.W, cast: null, vx: 0, vy: 0, facing: -1, mode: 'free', grounded: true, crawl: false, heave: null, thrust: null, grab: null, safe: 0, breath: BREATH.max, hearts: HEARTS });
     Object.assign(h, { ...home, facing: 1, hits: HIM.hits, seenX: home.x, lost: 0, goal: home.x });
     setHim('still');
     s.message = null;
@@ -495,11 +631,14 @@ export function createRooms(rooms = ROOMS, seed = 1) {
 
   function findHint() {
     if (p.grab) return 'shake';
+    if (s.line?.state === 'stuck' && !s.stats.climbed && p.mode === 'free') return 'climb';
     const room = world.roomAt(p.x, p.y + 0.4);
     if (!room || p.crawl || p.mode !== 'free') return null;
     const c = world.col(p.x) - room.cx;
     const r = world.row(p.y + 0.1) - room.cy;
-    const found = room.hints.find((k) => c >= k.from && c <= k.to && (k.above === undefined || r < k.above));
+    const found = room.hints.find((k) => c >= k.from && c <= k.to && (k.above === undefined || r < k.above) && (k.below === undefined || r > k.below));
+    if (found?.id === 'throw' && (!p.rope || s.line || p.cast)) return null;
+    if (found?.first && s.stats.trail.length > 1) return null;
     if (!found || (found.id === 'boards' && !world.solid(room.cx + 5, room.cy + 8))) return null;
     return found.id;
   }
@@ -524,13 +663,29 @@ export function createRooms(rooms = ROOMS, seed = 1) {
       p.safe = Math.max(0, p.safe - dt);
       if (p.mode === 'heave') stepHeave(dt);
       else if (p.mode === 'ladder') stepLadder(input, dt);
+      else if (p.mode === 'rope') {
+        s.stats.climbed = true;
+        stepRope(input, dt);
+      }
       else stepFree(input, dt);
       if (s.phase === 'play') stepHim(dt);
+      if (s.line) stepLine(dt);
       if (s.spear && !p.spear && Math.abs(p.x - s.spear.x) < 0.5 && Math.abs(p.y - s.spear.y) < 0.6) {
         p.spear = true;
         s.spear = null;
         say('spear');
         event('take');
+      }
+      if (s.rope && Math.abs(p.x - s.rope.x) < 0.5 && Math.abs(p.y - s.rope.y) < 0.6) {
+        p.rope = true;
+        s.rope = null;
+        s.stats.roped = s.stats.time;
+        say('rope');
+        event('take');
+      }
+      if (Math.abs(p.x - marks.E.x) < 0.5 && Math.abs(p.y - marks.E.y) < 0.6) {
+        setPhase('done');
+        event('done');
       }
     } else if (s.phase === 'dead' && s.phaseT >= TIME.dead) wakeUp();
     else if (s.phase === 'wake' && s.phaseT >= TIME.wake) setPhase('play');
@@ -538,19 +693,24 @@ export function createRooms(rooms = ROOMS, seed = 1) {
     jumpWait = Math.max(0, jumpWait - dt);
     thrustWait = Math.max(0, thrustWait - dt);
     s.room = world.roomAt(p.x, p.y + 0.4)?.id ?? s.room;
+    if (s.stats.trail.at(-1)?.room !== s.room) s.stats.trail.push({ room: s.room, t: +s.stats.time.toFixed(1) });
     s.hint = s.phase === 'play' ? findHint() : null;
   }
 
   // For tests and pictures only.
   const debug = {
     teleport(x, y) {
-      Object.assign(p, { x, y, vx: 0, vy: 0, mode: 'free', heave: null, thrust: null, grab: null });
+      Object.assign(p, { x, y, vx: 0, vy: 0, mode: 'free', heave: null, thrust: null, grab: null, cast: null });
       p.crawl = !canStand();
       s.room = world.roomAt(p.x, p.y + 0.4)?.id ?? s.room;
     },
     giveSpear() {
       p.spear = true;
       s.spear = null;
+    },
+    giveRope() {
+      p.rope = true;
+      s.rope = null;
     },
   };
 

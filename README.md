@@ -33,7 +33,7 @@ The notebook pauses the game.
 
 ## The rooms
 
-`index.html?rooms` opens three test rooms in plain boxes: step 1 of [ROADMAP.md](ROADMAP.md). They have walls, ceilings, crawl ways, ladders, a spear, hearts and one strandvaskare. The rest of this file is about the first version. The rooms need a keyboard for now.
+`index.html?rooms` opens a first loop in plain boxes: step 1 and the first part of step 2 of [ROADMAP.md](ROADMAP.md). Eight rooms, from the ålabod down through the bunker and back to the dune. They have walls, ceilings, crawl ways, ladders, a spear, a rope, hearts and one strandvaskare. The rest of this file is about the first version. The rooms need a keyboard for now.
 
 | | Keyboard |
 |---|---|
@@ -42,9 +42,15 @@ The notebook pauses the game.
 | Climb up | Up or W |
 | Jump, heave yourself up on an edge | Space |
 | Thrust | X or J |
+| Throw the spear up, with the rope | Up and X, under the free end of a beam |
+| Pull it back | X |
 | Start again | R |
 
-How he fights, so do not read this before you have tried:
+To let somebody try it, give them the address of the game and not this page: the rest of this section gives things away.
+
+The rope lies in the cellar, in a pit that can only be left with it. Without it nobody reaches the stair on the dune or the beam in the shaft; the tests try. Nothing in the game says that they are places to go back to, because that is the question of this step. To see where somebody went after they found the rope, type `__game.runs` in the browser's console: one entry for each round since the page was opened, also after R. `trail` has the rooms and `throws` the places where they threw, with the time in seconds.
+
+How he fights:
 
 - When his arms go up he will throw himself forward about half a second later. The spear does not stop him then.
 - Arms high: duck, or back off. Stooping low, which he does if you are crawling: stand up.

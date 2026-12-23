@@ -40,6 +40,19 @@ export const SPEAR = {
   low: 0.35, // and crawling
 };
 
+// The rope on the spear. Up and thrust throws it into the free end of a beam.
+export const ROPE = {
+  ready: 0.18, // before it leaves the hand
+  after: 0.16, // before the feet can move again
+  reach: 7, // metres over the feet
+  aside: 0.9, // the beam may be this far to the side
+  speed: 17, // of the spear, up and back
+  climb: 1.7,
+  take: 0.5, // how near the rope has to be to take hold of it
+  heaveAt: 1.5, // under the top of the beam: from here the player heaves up on to it
+  leave: 4, // further away than this, sideways, the spear comes back by itself
+};
+
 export const BOARDS = 2; // thrusts to break them
 
 export const HEARTS = 3;

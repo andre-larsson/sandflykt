@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRooms } from '../src/rooms/sim.js';
-import { BODY, BREATH, GRAB, HEARTS, HIM, SPEAR, TILE, TIME } from '../src/rooms/tuning.js';
+import { BODY, BREATH, GRAB, HEARTS, HIM, ROPE, SPEAR, TILE, TIME } from '../src/rooms/tuning.js';
 import { PPM } from '../src/render/land.js';
-import { SHAFT, blendPose, climb, crawl, ends, guardFor, heave, playerPose, settle, thrustAt } from '../src/rooms/poses.js';
+import { ROPE_AT, SHAFT, blendPose, cast, climb, crawl, ends, guardFor, heave, playerPose, settle, shin, thrustAt } from '../src/rooms/poses.js';
 import { createEffects } from '../src/rooms/effects.js';
 import { strings } from '../src/strings.js';
 
@@ -26,6 +26,16 @@ class Player {
     this.sim.step(input, DT);
     const p = this.p;
     if (p.mode === 'free') assert.ok(this.world.free(p.x, p.y, p.crawl ? BODY.crawl : BODY.stand, BODY.half), `the body fits at ${p.x.toFixed(2)}, ${p.y.toFixed(2)}`);
+    this.pose();
+  }
+  // Whatever happens, the figure can be drawn. An error there stops the game.
+  pose() {
+    const { p, s } = this;
+    if (p.grab || s.phase === 'dead') return;
+    const top = p.mode === 'ladder' ? this.world.ladderEnd(p.x, p.y) - p.y : p.mode === 'rope' ? s.line.top - p.y : 0;
+    const walking = { hipY: 15, lean: 0.02, feet: [[1, 0], [-2, 0]], arms: [[0.1, 0.2], [0, 0.1]] };
+    const { hip, neck, feet, hands, spear } = settle(playerPose(p, walking, { ahead: 20, guard: 0.5, top: top * PPM, low: false }));
+    for (const v of [hip, neck, ...feet, ...hands, ...(spear ? [spear.tip, spear.butt] : [])].flat()) assert.ok(Number.isFinite(v), `a pose without numbers: ${p.mode}`);
   }
   for(seconds, input = NONE) {
     for (let t = 0; t < seconds; t += DT) this.step(input);
@@ -64,8 +74,60 @@ class Player {
     Object.assign(this.h, { x: this.p.x - gap, y: this.p.y, facing: 1, state: 'walk', t: 0 });
     this.p.facing = -1;
   }
+  // Up on an edge in direction dir, to the height of the floor under row r.
+  heave(room, r, dir) {
+    const { y } = this.place(room, 0, r);
+    this.until(() => this.p.y >= y - 0.01 && this.p.mode === 'free', 4, `to be up in ${room} ${r}`, { [dir]: true, jump: true });
+  }
+  // Throws the spear up from here and climbs to the top of the beam.
+  rope(what) {
+    this.step({ up: true, thrust: true });
+    this.until(() => this.s.line?.state === 'stuck', 1.5, `the spear to stick, ${what}`);
+    const { top, x } = this.s.line;
+    const [west, east] = [x < this.p.x - 0.1, x > this.p.x + 0.1];
+    this.until(() => Math.abs(this.p.x - x) < 0.3, 2, 'the rope', { left: west, right: east });
+    this.until(() => this.p.mode === 'rope', 1, 'to hold the rope', { up: true });
+    this.until(() => this.p.mode === 'free' && this.p.y >= top - 0.01, 8, `the beam, ${what}`, { up: true });
+    this.until(() => this.p.spear, 2, 'the spear to come back');
+  }
+  // From the shaft past him through the trench, and up into the cellar.
+  toRope() {
+    this.go('corridor', 37);
+    this.until(() => this.p.grounded, 3, 'the corridor floor');
+    this.go('corridor', 27);
+    this.until(() => this.p.crawl && this.p.mode === 'free', 5, 'the trench', { down: true });
+    this.go('corridor', 10, NONE, 30);
+    this.until(() => this.p.mode === 'free' && !this.p.crawl, 5, 'the hatch', { up: true });
+    this.go('corridor', 4);
+    this.until(() => this.p.mode === 'ladder', 1, 'the ladder', { up: true });
+    this.until(() => this.p.mode === 'free', 9, 'the cellar', { up: true });
+    this.go('cellar', 9);
+    this.go('cellar', 21, { down: true });
+    this.go('cellar', 35);
+    this.until(() => this.p.grounded, 3, 'the pit');
+    assert.ok(this.p.rope, 'the rope lay in the pit');
+  }
+  // Out of the pit and back to the floor of the shaft.
+  toShaftAgain() {
+    this.go('cellar', 29);
+    this.rope('cellar');
+    this.go('cellar', 21);
+    this.go('cellar', 10, { down: true });
+    this.go('cellar', 4);
+    this.until(() => this.p.mode === 'ladder', 1, 'the ladder', { down: true });
+    this.until(() => this.p.mode === 'free', 9, 'the corridor', { down: true });
+    this.go('corridor', 10);
+    this.until(() => this.p.crawl && this.p.mode === 'free', 5, 'the trench', { down: true });
+    this.go('corridor', 27, NONE, 30);
+    // Not while he stands over the hatch.
+    this.until(() => Math.abs(this.h.x - this.p.x) > 2, 60, 'him to go away');
+    this.until(() => this.p.mode === 'free' && !this.p.crawl, 5, 'the hatch', { up: true });
+    this.go('corridor', 38);
+    this.heave('corridor', 7, 'right');
+    this.go('shaft', 4);
+  }
   toBunkerEnd() {
-    this.go('bunker', 23);
+    this.go('bunker', 23, NONE, 30);
     assert.ok(this.p.spear, 'the spear lay on the way');
     this.go('bunker', 13, { down: true });
     this.until(() => this.p.mode === 'free' && this.p.y >= this.place('bunker', 0, 7).y - 0.01, 3, 'to be up on the block', { left: true, jump: true });
@@ -75,13 +137,14 @@ class Player {
     this.go('bunker', 2);
   }
   toShaftFloor() {
-    this.go('shaft', 8);
+    this.go('shaft', 5);
     this.until(() => this.p.mode === 'ladder', 1, 'the ladder', { down: true });
-    this.until(() => this.p.mode === 'free', 10, 'the end of the ladder', { down: true });
-    this.go('shaft', 12);
-    this.until(() => this.p.grounded, 3, 'the step');
-    this.go('shaft', 4);
-    this.until(() => this.p.grounded, 3, 'the floor');
+    this.until(() => this.p.mode === 'free', 10, 'the floor', { down: true });
+  }
+  toShaftTop() {
+    this.go('shaft', 5);
+    this.until(() => this.p.mode === 'ladder', 1, 'the ladder', { up: true });
+    this.until(() => this.p.mode === 'free', 10, 'the top', { up: true });
   }
 }
 
@@ -115,20 +178,28 @@ function fight(g, away) {
   });
 }
 
-test('1. the rooms can be walked from the start to the way out, past him through the trench', () => {
+test('1. the loop can be walked from the beach to the top of the dune, past him through the trench', () => {
   const g = new Player();
   g.toBunkerEnd();
   g.toShaftFloor();
-  g.go('corridor', 37);
-  g.until(() => g.p.grounded, 3, 'the corridor floor');
-  g.go('corridor', 27);
-  g.until(() => g.p.crawl && g.p.mode === 'free', 5, 'the trench', { down: true });
-  g.go('corridor', 10, NONE, 30);
-  g.until(() => g.p.mode === 'free' && !g.p.crawl, 5, 'the hatch', { up: true });
-  g.go('corridor', 4);
-  g.until(() => g.s.phase === 'done', 6, 'the way out', { up: true });
+  g.toRope();
+  g.toShaftAgain();
+  g.go('shaft', 11);
+  g.rope('shaft');
+  g.go('gallery', 22);
+  g.until(() => g.p.grounded, 3, 'the gallery floor');
+  g.go('gallery', 33, { down: true });
+  g.go('under', 24, { down: true }, 30);
+  g.go('under', 42);
+  g.until(() => g.p.mode === 'ladder', 1, 'the last ladder', { up: true });
+  g.until(() => g.p.mode === 'free', 6, 'the open air', { up: true });
+  assert.equal(g.s.room, 'beach');
+  g.go('beach', 12);
+  g.rope('stair');
+  g.until(() => g.s.phase === 'done', 20, 'the top of the dune', { left: true, up: true });
   assert.equal(g.s.stats.grabs, 0);
-  return `${g.s.stats.time.toFixed(0)} s, never held`;
+  assert.deepEqual(g.s.stats.trail.map((k) => k.room), ['beach', 'bunker', 'shaft', 'corridor', 'cellar', 'corridor', 'shaft', 'gallery', 'under', 'beach', 'dune']);
+  return `${g.s.stats.time.toFixed(0)} s, never held; ${(g.s.stats.time - g.s.stats.roped).toFixed(0)} s from the rope`;
 });
 
 test('2. every room can be walked back again', () => {
@@ -139,20 +210,17 @@ test('2. every room can be walked back again', () => {
   g.until(() => g.p.grounded, 3, 'the corridor floor');
   const up = (y, dir) => g.until(() => g.p.y >= y - 0.01 && g.p.mode === 'free', 4, `to be up at ${y}`, { [dir]: true, jump: true });
   up(g.place('corridor', 0, 7).y, 'right');
-  up(g.place('shaft', 0, 19).y, 'right');
-  g.go('shaft', 11);
-  up(g.place('shaft', 0, 16).y, 'left');
-  g.go('shaft', 8);
-  g.until(() => g.p.mode === 'ladder', 1, 'the ladder', { up: true });
-  g.until(() => g.p.mode === 'free', 6, 'the top', { up: true });
+  g.toShaftTop();
   g.go('bunker', 7);
   up(g.place('bunker', 0, 7).y, 'right');
   g.go('bunker', 13);
   g.go('bunker', 31, { down: true }, 30);
+  g.go('beach', 47, NONE, 30);
 });
 
 test('3. walls and ceilings hold', () => {
   const g = new Player();
+  g.put('bunker', 31, 9);
   g.go('bunker', 18, { down: true });
   g.for(0.5);
   assert.ok(g.p.crawl, 'nobody stands up under the slab');
@@ -184,9 +252,9 @@ test('4. the boards take two thrusts, and nothing opens them without the spear',
   assert.ok(g.p.x > g.place('bunker', 5, 0).x);
   g.sim.debug.giveSpear();
   g.thrust();
-  assert.ok(g.world.solid(62 + 5, 8));
+  assert.ok(g.world.solid(62 + 5, 27 + 8));
   g.thrust();
-  assert.ok(!g.world.solid(62 + 5, 6) && !g.world.solid(62 + 5, 9));
+  assert.ok(!g.world.solid(62 + 5, 27 + 6) && !g.world.solid(62 + 5, 27 + 9));
 });
 
 test('5. a player who stands still sees the arms go up well before the grab', () => {
@@ -547,6 +615,165 @@ test('9e. he never stops on the line between two floor tiles', () => {
   }
 });
 
+// Where a rope is needed: a place under the free end, and the floor to reach.
+const ROPES = [
+  { what: 'stair', room: 'beach', c: 12, r: 23, top: 12, side: -1 },
+  { what: 'shaft', room: 'shaft', c: 11, r: 22, top: 14, side: 1 },
+  { what: 'cellar', room: 'cellar', c: 29, r: 13, top: 6, side: -1 },
+];
+
+test('14a. without the rope nobody gets up there, on foot, by jumping or off a ladder', () => {
+  let tries = 0;
+  for (const { what, room, c, r, top, side } of ROPES) {
+    const goal = new Player().place(room, c, top).y;
+    const starts = [];
+    for (let off = 0; off <= 5; off += 0.25) starts.push({ x: -side * off, y: 0 });
+    // From every height of the ladder in the shaft, and the floor above it.
+    if (room === 'shaft') for (let y = 0; y <= 5.4; y += 0.1) starts.push({ ladder: y });
+    for (const from of starts) {
+      for (const wait of [0, 0.05, 0.1, 0.2, 0.35, 0.5]) {
+        for (const keys of [{ jump: true }, { up: true }, { jump: true, up: true }]) {
+          const g = new Player();
+          g.sim.debug.giveSpear();
+          g.put(room, c, r);
+          g.h.state = 'down';
+          if (from.ladder !== undefined) {
+            g.p.x = g.place(room, 5, 0).x;
+            g.p.y += from.ladder;
+            g.p.mode = 'ladder';
+          } else g.p.x += from.x;
+          if (!g.world.free(g.p.x, g.p.y, BODY.crawl, BODY.ladderHalf)) continue;
+          const dir = side > 0 ? 'right' : 'left';
+          for (let t = 0; t < 2; t += DT) {
+            g.sim.step({ [dir]: true, ...(t >= wait ? keys : NONE) }, DT);
+            // Standing on the beam, or on the way up on to it.
+            const over = g.p.mode === 'heave' ? g.p.heave.y1 : g.p.mode === 'free' && g.p.grounded ? g.p.y : -1;
+            assert.ok(Math.abs(over - goal) > 0.01, `${what}: up from ${JSON.stringify(from)}, ${wait} s, ${Object.keys(keys)}`);
+          }
+          tries++;
+        }
+      }
+    }
+  }
+  return `${tries} tries`;
+});
+
+test('14b. with it everybody gets up, from anywhere near the end of the beam, whichever key comes first', () => {
+  for (const { what, room, c, r, top } of ROPES) {
+    for (const off of [-0.6, -0.3, 0, 0.3, 0.6]) {
+      for (const order of ['both', 'up', 'thrust']) {
+        const g = new Player();
+        g.sim.debug.giveSpear();
+        g.sim.debug.giveRope();
+        g.h.state = 'down';
+        g.put(room, c, r);
+        g.p.x += off;
+        if (!g.world.free(g.p.x, g.p.y, BODY.stand, BODY.half)) continue;
+        if (order !== 'both') for (let i = 0; i < 4; i++) g.step({ [order]: true });
+        g.rope(`${what} ${off} ${order}`);
+        assert.ok(Math.abs(g.p.y - g.place(room, 0, top).y) < 0.01, what);
+        assert.ok(g.p.spear && !g.s.line);
+      }
+    }
+  }
+});
+
+test('14c. the way back through the bunker works too: the gallery is a choice', () => {
+  const g = new Player();
+  g.toBunkerEnd();
+  g.toShaftFloor();
+  g.toRope();
+  g.toShaftAgain();
+  g.toShaftTop();
+  g.go('bunker', 7);
+  g.heave('bunker', 7, 'right');
+  g.go('bunker', 13);
+  g.go('bunker', 31, { down: true }, 30);
+  g.go('beach', 12, NONE, 30);
+  g.rope('stair');
+  g.until(() => g.s.phase === 'done', 20, 'the top of the dune', { left: true, up: true });
+});
+
+test('14d. a spear that meets no wood falls back into the hand, and one left behind comes after', () => {
+  const g = new Player();
+  g.sim.debug.giveSpear();
+  g.sim.debug.giveRope();
+  g.put('beach', 50, 23);
+  g.step({ up: true, thrust: true });
+  g.until(() => !g.p.spear, 1, 'the throw');
+  g.until(() => g.p.spear, 2, 'the spear');
+  // Against a ceiling it rings.
+  g.put('gallery', 20, 9);
+  g.s.events.length = 0;
+  g.step({ up: true, thrust: true });
+  g.until(() => !g.p.spear, 1, 'the throw');
+  g.until(() => g.p.spear, 2, 'the spear');
+  assert.ok(g.s.events.some((e) => e.id === 'clank'));
+  // Walking off, and pulling it back.
+  for (const leave of [true, false]) {
+    g.put('beach', 12, 23);
+    g.step({ up: true, thrust: true });
+    g.until(() => g.s.line?.state === 'stuck', 2, 'the spear to stick');
+    g.for(1);
+    assert.equal(g.s.line.state, 'stuck', 'it stays while the player is there');
+    if (leave) g.go('beach', 22);
+    else g.step({ thrust: true });
+    g.until(() => g.p.spear, 2, 'the spear');
+    assert.equal(g.p.thrust, null, 'pulling is no thrust');
+  }
+});
+
+test('14d2. a throw under a low ceiling is finished before the spear is in the hand again', () => {
+  for (const [room, c, r] of [['cellar', 22, 6], ['cellar', 28, 6], ['corridor', 8, 10], ['under', 7, 7], ['beach', 5, 23]]) {
+    const g = new Player();
+    g.sim.debug.giveSpear();
+    g.sim.debug.giveRope();
+    g.h.state = 'down';
+    g.put(room, c, r);
+    g.step({ up: true, thrust: true });
+    g.until(() => !g.p.spear, 1, 'the throw');
+    g.until(() => { assert.ok(!(g.p.cast && g.p.spear) || !g.p.cast.thrown, `${room} ${c}`); return g.p.spear; }, 2, 'the spear');
+    assert.equal(g.p.cast, null);
+  }
+});
+
+test('14e. the hatch is bolted from above, opens from below, and stays open', () => {
+  const g = new Player();
+  g.go('beach', 42);
+  g.for(0.5, { down: true });
+  assert.equal(g.s.room, 'beach');
+  assert.equal(g.s.message.id, 'bolted');
+  g.put('under', 42, 7);
+  g.until(() => g.s.room === 'beach' && g.p.mode === 'free', 8, 'the beach', { up: true });
+  g.go('beach', 46);
+  g.go('beach', 42);
+  g.until(() => g.s.room === 'under' && g.p.mode === 'free', 8, 'the way down', { down: true });
+});
+
+test('14f. the spear is never lost, whatever is pressed', () => {
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let run = 0; run < 24; run++) {
+    const g = new Player(run + 1);
+    g.sim.debug.giveSpear();
+    g.sim.debug.giveRope();
+    if (run % 4 === 3) g.meet(3, 24);
+    else g.put(ROPES[run % 4].room, ROPES[run % 4].c, ROPES[run % 4].r);
+    let keys = NONE;
+    let next = 0;
+    for (let t = 0; t < 40; t += DT) {
+      if (t >= next) {
+        keys = { left: rnd() < 0.35, right: rnd() < 0.35, up: rnd() < 0.5, down: rnd() < 0.15, jump: rnd() < 0.2, thrust: rnd() < 0.4 };
+        next = t + 0.05 + rnd() * 0.5;
+      }
+      g.step(keys);
+      assert.ok(g.p.spear || g.s.line, 'in the hand or on the rope');
+      if (g.s.phase === 'done') break;
+    }
+    if (g.s.phase !== 'done') g.until(() => g.p.spear || g.s.line?.state === 'stuck', 6, 'the spear');
+  }
+});
+
 test('10. no keys, however pressed, put anybody inside a wall', () => {
   let seed = 7;
   const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -645,9 +872,45 @@ test('12c. climbing, hands and feet that carry stay on a rung', () => {
   assert.ok(held > 300, `${held}`);
 });
 
+test('12e. up the rope one hand always holds it, does not slide, and is within reach', () => {
+  let last = null;
+  let holds = 0;
+  for (let i = 0; i < 200; i++) {
+    const p = body({ y: 3 + i * ROPE.climb * DT, mode: 'rope' });
+    const pose = shin(p, 200);
+    const now = pose.hands.map(([x, y]) => {
+      assert.equal(x, ROPE_AT);
+      assert.ok(Math.hypot(x - pose.neck[0] + 0.6, y - pose.neck[1] + 1.5) < 11.6, `hand at ${y}`);
+      return p.y * PPM + y;
+    });
+    // The hand that does not move upwards is the one that holds.
+    if (last) {
+      const still = now.filter((y, n) => Math.abs(y - last[n]) < 0.01).length;
+      if (still >= 1) holds++;
+    }
+    last = now;
+  }
+  assert.ok(holds > 185, `${holds} of 199`);
+});
+
+test('12f. the throw goes from the held spear to both arms up, without a jump on the way', () => {
+  const p = body({ spear: true, rope: true });
+  const walking = { hipY: 15, lean: 0.02, feet: [[1, 0], [-2, 0]], arms: [[0.1, 0.2], [0, 0.1]] };
+  let last = null;
+  for (let t = 0; t <= ROPE.ready + ROPE.after; t += DT / 2) {
+    p.spear = t < ROPE.ready;
+    p.cast = { t, thrown: !p.spear };
+    const pose = settle(playerPose(p, walking, { ahead: 200, guard: 0.47, top: 0 }));
+    if (last) for (const [n, [x, y]] of [pose.hip, pose.neck].entries()) assert.ok(Math.hypot(x - last[n][0], y - last[n][1]) < 4, `${n} jumps at ${t.toFixed(3)} s`);
+    if (p.spear) assert.ok(pose.spear.tip[1] > pose.spear.butt[1] && pose.spear.butt[1] > -1, 'never through the floor');
+    last = [pose.hip, pose.neck];
+  }
+  assert.ok(cast(body({ cast: { t: ROPE.ready, thrown: true } }), { hip: [0, 15], neck: [0, 26], hands: [[0, 14], [0, 14]], feet: [] }).hands[0][1] > 30);
+});
+
 test('12c2. at the hatch the hands are never over the floor, going up or down', () => {
   const g = new Player();
-  const floor = g.place('shaft', 8, 9).y;
+  const floor = g.place('shaft', 5, 9).y;
   let seen = 0;
   const look = () => {
     if (g.p.mode !== 'ladder') return;
@@ -656,7 +919,7 @@ test('12c2. at the hatch the hands are never over the floor, going up or down', 
     for (const [, y] of climb(g.p, top).hands) assert.ok(y <= top + 1.01, `hand ${y} over ${top}`);
     seen++;
   };
-  g.put('shaft', 8, 9);
+  g.put('shaft', 5, 9);
   g.until(() => { look(); return g.p.mode === 'free' && g.p.y < floor - 1; }, 5, 'the way down', { down: true });
   g.until(() => { look(); return g.p.mode === 'free' && g.p.y === floor; }, 5, 'the way up', () => ({ up: true }));
   assert.ok(seen > 150);

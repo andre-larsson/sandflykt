@@ -77,11 +77,16 @@ export const strings = {
       boards: 'The boards are rotten.',
       ladder: 'S or Down: climb down. W or Up: climb up.',
       shake: 'Left, right, left, right.',
+      throw: 'W or Up, and X: throw the spear up into the wood.',
+      climb: 'W or Up: climb. X: pull the spear back.',
     },
     message: {
       spear: 'A ljuster. X or J: thrust.',
+      rope: 'A rope for the spear.',
+      bolted: 'The hatch is bolted from below.',
+      hatch: 'The hatch is open.',
     },
-    done: (time, grabs, lost, deaths) => `Out in ${time}. Grabs: ${grabs}. Hearts lost: ${lost}. Deaths: ${deaths}. R: start again.`,
+    done: (time, back, grabs, lost, deaths) => `The top of the dune, after ${time}. From the rope to here: ${back}. Grabs: ${grabs}. Hearts lost: ${lost}. Deaths: ${deaths}. R: start again.`,
     keyboard: 'These rooms need a keyboard for now.',
   },
 

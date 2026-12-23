@@ -1,14 +1,16 @@
 // Draws the rooms as plain boxes, with the old game's figures and light. Only
 // the room the player is in can be seen. Never changes the state.
 
-import { LAYER, clamp, createFrame } from '../render/frame.js';
+import { BAYER, LAYER, clamp, createFrame } from '../render/frame.js';
 import { createPuppets } from '../render/figures.js';
 import { createBreathBar, drawHearts } from '../render/hud.js';
 import { INK, createLight } from '../render/light.js';
 import { PPM } from '../render/land.js';
 import { createPlayerMotion } from '../render/motion.js';
+import { createSky } from '../render/sea.js';
+import { INLAND_TO_SEA } from '../render/strip.js';
 import { createEffects } from './effects.js';
-import { blendPose, guardFor, himPose, isFlat, playerPose, settle } from './poses.js';
+import { ROPE_AT, blendPose, guardFor, himPose, isFlat, playerPose, settle } from './poses.js';
 import { BODY, BREATH, HEARTS, SPEAR, TILE, TIME } from './tuning.js';
 
 const SIZE = TILE * PPM; // pixels to a tile
@@ -21,7 +23,7 @@ export function createRoomsView(art, world) {
   const animate = createPlayerMotion();
   const breathBar = createBreathBar();
   const ink = Object.fromEntries(
-    Object.entries({ rock: '14110f', wall: '525460', lip: '839990', side: '2a2723', air: '2e3737', plank: 'a05934', gap: '3a2620', wood: '977b5d' }).map(([k, v]) => [k, art.ink(v)]),
+    Object.entries({ rock: '14110f', wall: '525460', lip: '839990', side: '2a2723', air: '2e3737', plank: 'a05934', gap: '3a2620', wood: '977b5d', cut: 'dfb97f', rope: 'dfb97f', strand: 'a38b7a', bolt: 'a0a89a', sand: '80706e', sandLip: 'b59874', sandDeep: '47434c' }).map(([k, v]) => [k, art.ink(v)]),
   );
   let frame = null;
   let room = null;
@@ -31,6 +33,7 @@ export function createRoomsView(art, world) {
   let left = 0; // the picture's corner on the common grid, in pixels
   let top = 0;
   let lastTime = null;
+  const drawSky = createSky(INLAND_TO_SEA, art);
   const motion = { shown: null, from: null, k: 1, guard: 0.35, push: 0 };
 
   const X = (x) => Math.round(x * PPM) - left;
@@ -65,20 +68,108 @@ export function createRoomsView(art, world) {
     }
   }
 
+  // Night over the water, with the old game's sky. The sea is a plain band.
+  function drawOpen(s) {
+    const horizon = Math.round((room.cy + room.ch - 5.4) * SIZE - top);
+    const camX = (left + frame.w / 2) / PPM + 180;
+    const mid = frame.w >> 1;
+    drawSky(frame, { horizon, camX, x: (wx, f) => mid + Math.round(wx * PPM * f) - Math.round(camX * PPM * f) }, { time: s.time, dark: 1 });
+    for (let y = Math.max(0, horizon); y < frame.h; y++) {
+      const deep = clamp((y - horizon) / 40, 0, 1);
+      const slide = Math.floor(s.time * (1 + 3 * deep) + left * 0.1);
+      for (let x = 0; x < frame.w; x++) {
+        const dash = (Math.imul(((x + slide) >> 3) + y * 57, 668265263) >>> 24) / 256;
+        const v = 4.6 - 2.6 * deep + (dash < 0.2 ? -1 : dash > 0.86 ? 1 : 0) + (BAYER[((y & 3) << 2) | (x & 3)] + 0.5) / 16;
+        frame.dot(x, y, INK.sea + clamp(v | 0, 0, 8), LAYER.sea);
+      }
+    }
+  }
+
+  // Old art in the plain rooms: { art, at: column of its middle, up: tiles over
+  // the lowest floor, down: pixels it is sunk }.
+  function drawProps() {
+    for (const { art: name, at, up = 0, down = 0, flip = false, bare } of room.props) {
+      const sprite = bare ? (bared[name] ||= strip(art.sprite(name), bare)) : art.sprite(name);
+      const floor = (room.cy + room.ch - 3 - up) * SIZE - top;
+      frame.blit(sprite, (room.cx + at) * SIZE + (SIZE >> 1) - left - (sprite.w >> 1), floor + down - sprite.h, LAYER.play, flip);
+    }
+  }
+
+  // The same wall without what hangs on it, mended with wall from further along.
+  const bared = {};
+  function strip(sprite, { from, to, top: y0, bottom, wall }) {
+    const data = sprite.data.slice();
+    for (let y = y0; y < bottom; y++) for (let x = from; x < to; x++) data[y * sprite.w + x] = sprite.data[y * sprite.w + x - from + wall];
+    return { ...sprite, data };
+  }
+
+  const lampAt = ({ at, up }) => [(room.cx + at) * SIZE + (SIZE >> 1) - left, Math.round((room.cy + room.ch - 3 - up) * SIZE) - top];
+  function drawLanterns() {
+    for (const lamp of room.lamps) {
+      if (!lamp.glass) continue;
+      const [x, y] = lampAt(lamp);
+      frame.rect(x - 2, y - 3, 5, 1, ink.gap, LAYER.play);
+      frame.rect(x - 2, y + 3, 5, 1, ink.gap, LAYER.play);
+      frame.rect(x - 1, y - 2, 3, 5, INK.glass + 1, LAYER.lit);
+      frame.rect(x, y - 1, 1, 3, INK.glass, LAYER.lit);
+    }
+  }
+
+  function drawBeam(c, r, x, y) {
+    if (!room.outside) frame.rect(x, y, SIZE, SIZE, ink.air, LAYER.play);
+    frame.rect(x, y, SIZE, 7, ink.wood, LAYER.play);
+    frame.rect(x, y, SIZE, 1, ink.cut, LAYER.play);
+    frame.rect(x, y + 6, SIZE, 1, ink.gap, LAYER.play);
+    frame.rect(x + 2, y + 3, 5, 1, ink.plank, LAYER.play);
+    // The free end is fresh wood.
+    if (!world.solid(c - 1, r)) frame.rect(x, y, 2, 7, ink.cut, LAYER.play);
+    if (!world.solid(c + 1, r)) frame.rect(x + SIZE - 2, y, 2, 7, ink.cut, LAYER.play);
+  }
+
+  function drawHatch(x, y) {
+    frame.rect(x, y, SIZE, SIZE, ink.gap, LAYER.play);
+    frame.rect(x, y, SIZE, 4, ink.plank, LAYER.play);
+    frame.rect(x, y, SIZE, 1, ink.cut, LAYER.play);
+    for (const dx of [3, 6]) frame.rect(x + dx, y + 1, 1, 3, ink.gap, LAYER.play);
+    frame.rect(x + 1, y + 5, 8, 1, ink.bolt, LAYER.play);
+  }
+
   function drawTiles(s) {
     // Lamplight does not reach the far layer, so the rock stays black.
-    frame.rect(0, 0, frame.w, frame.h, ink.rock, LAYER.far);
+    if (room.outside) drawOpen(s);
+    else frame.rect(0, 0, frame.w, frame.h, ink.rock, LAYER.far);
+    drawProps();
+    drawLanterns();
+    const open = (c, r) => !world.solid(c, r) || world.at(c, r) === '!';
+    // Out of doors, what has ground over it is a way in.
+    const roofed = (c, r) => {
+      while (r > room.cy && open(c, r)) r--;
+      return world.at(c, r) === '#';
+    };
+    const [face, lip] = room.outside ? [ink.sand, ink.sandLip] : [ink.wall, ink.lip];
     for (let r = room.cy; r < room.cy + room.ch; r++) {
       for (let c = room.cx; c < room.cx + room.cw; c++) {
         const x = c * SIZE - left;
         const y = r * SIZE - top;
         const sign = world.at(c, r);
+        if (sign === '=') {
+          drawBeam(c, r, x, y);
+          continue;
+        }
+        if (sign === 'D') {
+          drawHatch(x, y);
+          continue;
+        }
+        if (room.outside && (sign === '!' || (sign === '.' && !roofed(c, r)))) continue;
         if (sign === '#') {
           let edge = false;
-          for (let k = 0; k < 9; k++) edge ||= !world.solid(c + (k % 3) - 1, r + Math.floor(k / 3) - 1);
-          if (!edge) continue;
-          frame.rect(x, y, SIZE, SIZE, ink.wall, LAYER.play);
-          if (!world.solid(c, r - 1)) frame.rect(x, y, SIZE, 1, ink.lip, LAYER.play);
+          for (let k = 0; k < 9; k++) edge ||= open(c + (k % 3) - 1, r + Math.floor(k / 3) - 1);
+          if (!edge) {
+            if (room.outside) frame.rect(x, y, SIZE, SIZE, ink.sandDeep, LAYER.play);
+            continue;
+          }
+          frame.rect(x, y, SIZE, SIZE, face, LAYER.play);
+          if (open(c, r - 1)) frame.rect(x, y, SIZE, 1, lip, LAYER.play);
           if (!world.solid(c, r + 1)) frame.rect(x, y + SIZE - 1, SIZE, 1, ink.side, LAYER.play);
           continue;
         }
@@ -86,16 +177,64 @@ export function createRoomsView(art, world) {
         if (sign === 'B') {
           drawBoards(s, c, r, x, y);
         } else if (sign !== '.') {
-          if (sign === 'X') frame.rect(x, y, SIZE, SIZE, INK.star, LAYER.sky);
           frame.rect(x, y, 1, SIZE, ink.wood, LAYER.play);
           frame.rect(x + SIZE - 1, y, 1, SIZE, ink.wood, LAYER.play);
           frame.rect(x, y + 2, SIZE, 1, ink.wood, LAYER.play);
           frame.rect(x, y + 7, SIZE, 1, ink.wood, LAYER.play);
           // The hatch over a ladder: planks that carry.
-          if (world.ladderTop(c, r)) frame.rect(x, y, SIZE, 2, ink.plank, LAYER.play);
+          if (world.ladderTop(c, r)) {
+            frame.rect(x, y, SIZE, 2, ink.plank, LAYER.play);
+            // Out of doors the lid stands open beside it.
+            if (room.outside) {
+              frame.rect(x - 2, y - 9, 2, 9, ink.plank, LAYER.play);
+              frame.rect(x - 2, y - 9, 2, 1, ink.cut, LAYER.play);
+            }
+          }
         }
       }
     }
+  }
+
+  // Two strands, so that it reads as rope and not as a line.
+  function strand(x0, y0, x1, y1, sag = 0) {
+    const n = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0));
+    for (let i = 0; i <= n; i++) {
+      const k = i / n;
+      frame.dot(Math.round(x0 + (x1 - x0) * k + sag * 4 * k * (1 - k)), Math.round(y0 + (y1 - y0) * k), i % 3 === 2 ? ink.strand : ink.rope, LAYER.figure);
+    }
+  }
+  function coil(x, y) {
+    for (const [dx, dy, w] of [[-7, 0, 14], [-8, -1, 16], [-7, -2, 14], [-7, -3, 5], [3, -3, 5], [-6, -4, 4], [3, -4, 4], [-5, -5, 10]]) frame.rect(x + dx, y + dy - 1, w, 1, dy % 2 ? ink.rope : ink.strand, LAYER.figure);
+    frame.rect(x + 7, y - 1, 6, 1, ink.rope, LAYER.figure);
+  }
+
+  // The spear on its rope: on the way up, in the beam, or on the way back.
+  function drawLine(s) {
+    const l = s.line;
+    const p = s.player;
+    const hand = [X(p.x) + p.facing * 4, Y(p.y) - 24];
+    if (l.state === 'stuck') {
+      // The point is in the end of the beam, and the shaft hangs down from it
+      // where the hands will be.
+      const end = X(l.x - l.dir * BODY.half);
+      const at = X(l.x) - l.dir * Math.round(ROPE_AT);
+      const y = Y(l.y);
+      showSpear(at, y + 31, false, [end - at - l.dir, 32], [0, 0]);
+      const on = p.mode === 'rope';
+      const foot = Y(l.foot);
+      strand(at, y + 31, at, foot - 1, on ? 0 : Math.sin(s.time * 1.7) * 1.4);
+      frame.rect(at - 2, foot - 1, 5, 1, ink.rope, LAYER.figure);
+      return;
+    }
+    let x = X(l.x);
+    if (l.state === 'up') {
+      const from = l.foot + BODY.stand;
+      const k = clamp((l.y - from) / Math.max(0.01, l.to - from), 0, 1);
+      x = Math.round(mix(X(p.x) + p.facing * 4, X(l.x) - (l.top === null ? 0 : l.dir * Math.round(ROPE_AT)), k));
+    }
+    const y = Y(l.y);
+    showSpear(x, y + 31, false, [0, 32], [0, 0]);
+    strand(x, y + 31, ...hand, 3);
   }
 
   // What is around the player, for the poses. Pixels.
@@ -114,7 +253,7 @@ export function createRoomsView(art, world) {
     const to = (h.x - p.x) * f * PPM;
     const inHim = p.thrust && !['on', 'down'].includes(h.state) && Math.abs(h.y - p.y) < 0.6 && to > 0 ? to + 2 : Infinity;
     const goal = guardFor(wall);
-    const top = p.mode === 'ladder' ? (world.ladderEnd(p.x, p.y) - p.y) * PPM : 0;
+    const top = p.mode === 'ladder' ? (world.ladderEnd(p.x, p.y) - p.y) * PPM : p.mode === 'rope' ? (s.line.top - p.y) * PPM : 0;
     const low = p.mode === 'heave' && !world.free(p.heave.x1, p.heave.y1, BODY.stand, BODY.half);
     // On hands and knees the head is further ahead than the body is wide, so
     // the figure is drawn further back when there is a wall.
@@ -206,6 +345,9 @@ export function createRoomsView(art, world) {
     puppets.show(frame, X(h.x), Y(h.y) - (flat ? 3 : 0), flat ? h.facing > 0 : h.facing < 0, flat ? 1 : 0, LAYER.figure);
   }
 
+  const windows = () => room.lamps.map((lamp) => ({ ...lamp, x: lampAt(lamp)[0], y: lampAt(lamp)[1] }));
+  const openAir = (layer) => (layer === LAYER.sky || layer === LAYER.sea ? 1 : layer === LAYER.far ? 0 : layer === LAYER.figure ? 0.7 : 0.62);
+
   return {
     light,
     effects,
@@ -222,6 +364,8 @@ export function createRoomsView(art, world) {
       aim(p, w, h);
       drawTiles(s);
       if (s.spear && world.roomAt(s.spear.x, s.spear.y + 0.1)?.id === room.id) showSpear(X(s.spear.x), Y(s.spear.y), true, [16, 1], [-16, 1]);
+      if (s.rope && world.roomAt(s.rope.x, s.rope.y + 0.1)?.id === room.id) coil(X(s.rope.x), Y(s.rope.y));
+      if (s.line) drawLine(s);
       drawHim(s);
       const poseDt = lastTime === null ? dt : s.freeze > 0 ? 0 : Math.max(0, s.time - lastTime);
       lastTime = s.time;
@@ -241,8 +385,8 @@ export function createRoomsView(art, world) {
         ox: left & 3,
         oy: top & 3,
         ox0: 0,
-        lamps: [{ x: at.cx, y: at.cy, r: 112 - 40 * spent - beat, flat: 0.9, power: 0.95 - 0.4 * spent }],
-        open: (layer) => (layer === LAYER.figure ? 0.3 : layer === LAYER.sky ? 1 : layer === LAYER.far ? 0 : 0.16),
+        lamps: [...windows(), { x: at.cx, y: at.cy, r: 112 - 40 * spent - beat, flat: 0.9, power: 0.95 - 0.4 * spent }],
+        open: room.outside ? openAir : (layer) => (layer === LAYER.figure ? 0.3 : layer === LAYER.sky ? 1 : layer === LAYER.far ? 0 : 0.16),
         below: () => 1,
         narrow: 0.6 * spent ** 1.9,
         sight: 176 - 84 * spent,

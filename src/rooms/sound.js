@@ -20,6 +20,12 @@ const BURSTS = {
   land: [0.08, 260, 0.35, 120],
   heave: [0.2, 500, 0.15, 900],
   take: [0.1, 2200, 0.2, 3000],
+  throw: [0.3, 700, 0.14, 2600],
+  stick: [0.16, 900, 0.7, 180],
+  pull: [0.12, 1500, 0.16, 700],
+  catch: [0.06, 1200, 0.25, 600],
+  bolted: [0.08, 500, 0.3, 300],
+  hatch: [0.45, 700, 0.6, 140],
 };
 
 export function createSound() {
@@ -27,6 +33,7 @@ export function createSound() {
   let noise;
   let hum;
   let pitch;
+  let surf;
 
   function build() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -43,6 +50,16 @@ export function createSound() {
     hum.gain.value = 0;
     osc.connect(hum).connect(ctx.destination);
     osc.start();
+    const waves = ctx.createBufferSource();
+    waves.buffer = noise;
+    waves.loop = true;
+    const deep = ctx.createBiquadFilter();
+    deep.type = 'lowpass';
+    deep.frequency.value = 420;
+    surf = ctx.createGain();
+    surf.gain.value = 0;
+    waves.connect(deep).connect(surf).connect(ctx.destination);
+    waves.start();
   }
 
   function burst([seconds, from, gain, to]) {
@@ -71,7 +88,8 @@ export function createSound() {
         ctx = null;
       }
     },
-    update(s, events) {
+    // outside: 1 in the open air, 0 under ground.
+    update(s, events, outside) {
       if (!ctx || ctx.state !== 'running') return;
       for (const id of events) if (BURSTS[id]) burst(BURSTS[id]);
       const { him, player } = s;
@@ -80,6 +98,7 @@ export function createSound() {
       const up = him.state === 'raise' || him.state === 'on' ? 1 : 0;
       // Lower and weaker while he does not know where the player is.
       const lost = him.state === 'search' || him.state === 'look';
+      surf.gain.setTargetAtTime(outside * (0.05 + 0.03 * Math.sin(s.time * 0.7) + 0.015 * Math.sin(s.time * 1.13)), ctx.currentTime, 0.4);
       hum.gain.setTargetAtTime(near * (lost ? 0.05 : 0.1 + 0.1 * up), ctx.currentTime, 0.08);
       pitch.setTargetAtTime(lost ? 46 : 55 + 27 * up, ctx.currentTime, up ? 0.12 : 0.3);
     },

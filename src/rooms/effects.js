@@ -86,6 +86,17 @@ export function createEffects(ink, world) {
       dust(x + dir * 3, (y0 + y1) / 2, dir, 20, (y1 - y0) / 2);
       push(4, 0.26);
     },
+    stick({ x, y, dir }) {
+      star(x, y, 6);
+      splinters(x, y, dir, 10);
+      dust(x, y - 3, -dir, 3, 2);
+      push(2, 0.12);
+    },
+    hatch({ x, y, dir }) {
+      dust(x, y - 6, dir, 12, 3);
+      splinters(x, y - 4, dir, 6);
+      push(2, 0.14);
+    },
     off({ x, y, dir }) {
       splash(x, y + 24, -dir, 9, 60);
       push(2, 0.12);

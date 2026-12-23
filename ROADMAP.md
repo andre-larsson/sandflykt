@@ -61,6 +61,8 @@ Three rooms in plain boxes, no new art. Real walls and ceilings, crawling, climb
 
 ### 2. A first loop at Yngsjö
 
+Begun, at `index.html?rooms`: the beach, the stair on the dune, the rope and two ways back. Still to do: the pines, a second enemy, saving and the map.
+
 Eight to ten rooms in plain boxes, over and under the dune. Outdoors you see a ledge you cannot reach. The rope is under ground. With it you reach the ledge, and open a short way back to the ålabod. A second enemy, saving, and a map in the notebook. A test walks the map with and without each tool, and fails if the player can get stuck.
 
 **Question:** Do three people who have not seen the game go back to the ledge without being told?

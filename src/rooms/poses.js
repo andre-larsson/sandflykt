@@ -3,7 +3,7 @@
 import { PPM } from '../render/land.js';
 import { clamp } from '../render/frame.js';
 import { sailorPose } from '../render/motion.js';
-import { BODY, HIM, SPEAR } from './tuning.js';
+import { BODY, HIM, ROPE, SPEAR } from './tuning.js';
 
 const mix = (a, b, k) => a + (b - a) * k;
 const ease = (k) => 1 - (1 - clamp(k, 0, 1)) ** 2;
@@ -144,6 +144,45 @@ export function climb(p, top) {
   return pose;
 }
 
+// Throwing the spear straight up: down in the knees, then up on the toes with
+// the arms after it.
+export function cast(p, from) {
+  const { t, thrown } = p.cast;
+  const up = { hip: [0.5, 15.5], neck: [1.5, 27], near: [4, 34], far: [6, 32] };
+  if (!thrown) {
+    const down = soft(t / (ROPE.ready * 0.55));
+    const out = soft((t - ROPE.ready * 0.55) / (ROPE.ready * 0.45));
+    const hand = lerp(lerp(from.spear.hand, [4, 13], down), [4, 31], out);
+    return {
+      ...from,
+      hip: lerp(lerp(from.hip, [-1, 11.5], down), up.hip, out),
+      neck: lerp(lerp(from.neck, [0.5, 22.5], down), up.neck, out),
+      hands: [hand, lerp([6, 18], up.far, out)],
+      spear: spearAt(hand, mix(from.spear.angle, 90 * RAD, down), 1, mix(from.spear.slide, 6, down)),
+    };
+  }
+  const k = soft((t - ROPE.ready) / ROPE.after - 0.25);
+  return { ...from, hip: lerp(up.hip, from.hip, k), neck: lerp(up.neck, from.neck, k), hands: [lerp(up.near, from.hands[0], k), lerp(up.far, from.hands[1], k)] };
+}
+
+// Up the rope, seen from the side with the rope ahead. A hand and a foot hold
+// while the others move. top: the top of the beam over the soles.
+export const ROPE_AT = 3.4; // pixels from the middle of the body to the rope
+export function shin(p, top) {
+  const up = (p.y * PPM) / CLIMB;
+  const limb = (base, shift) => {
+    const k = turn(up + shift);
+    return base + (k < 0.5 ? 5 - 20 * k : -5 + 20 * (k - 0.5));
+  };
+  const pull = Math.cos(up * 4 * Math.PI) * 0.7;
+  return {
+    hip: [-2.5, 13.5 + pull],
+    neck: [-1.5, 24.5 + pull * 0.5],
+    hands: [[ROPE_AT, Math.min(top, limb(28, 0))], [ROPE_AT, Math.min(top, limb(28, 0.5))]],
+    feet: [[ROPE_AT - 1.5, limb(4, 0.5)], [ROPE_AT - 2, limb(4, 0)]],
+  };
+}
+
 // Up on an edge, placed from its corner: 0, 0 with the top to the right.
 // low: there is only room to crawl up there.
 export function heave(p, low) {
@@ -198,10 +237,11 @@ export function heave(p, low) {
 // near: { ahead, guard, top, low } is what view.js has measured around the player.
 export function playerPose(p, walking, near) {
   if (p.mode === 'ladder') return { kind: 'climb', ...climb(p, near.top) };
+  if (p.mode === 'rope') return { kind: 'rope', ...shin(p, near.top) };
   if (p.mode === 'heave') return { kind: 'heave', ...heave(p, near.low) };
   const low = p.crawl;
   const from = low ? crawl(p, near.ahead) : carry(p, walking, near.guard);
-  return { kind: low ? 'crawl' : 'stand', ...(p.thrust ? thrust(p, from, near.ahead) : from) };
+  return { kind: low ? 'crawl' : 'stand', ...(p.thrust ? thrust(p, from, near.ahead) : p.cast ? cast(p, from) : from) };
 }
 
 // The climber from the side, stooping with the spear on the back: what is seen

@@ -28,7 +28,7 @@ const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStar
 
 function lineFor(s) {
   const { hint, message, done } = strings.rooms;
-  if (s.phase === 'done') return done(clock(s.stats.time), s.stats.grabs, s.stats.lost, s.stats.deaths);
+  if (s.phase === 'done') return done(clock(s.stats.time), clock(s.stats.time - (s.stats.roped ?? 0)), s.stats.grabs, s.stats.lost, s.stats.deaths);
   if (s.hint === 'shake') return hint.shake;
   if (s.message) return message[s.message.id];
   if (s.hint) return hint[s.hint];
@@ -49,10 +49,11 @@ export function startRooms(showFailure) {
 
   let sim;
   let view;
-  const game = (window.__game = { timeScale: 1, paused: false });
+  const game = (window.__game = { timeScale: 1, paused: false, runs: [] }); // runs: the stats of every round since the page was opened
   function begin() {
     sim = createRooms(undefined, Date.now() >>> 0);
     view = createRoomsView(art, sim.world);
+    game.runs.push(sim.state.stats);
     Object.assign(game, { sim, view, screen, state: sim.state });
   }
   begin();
@@ -81,7 +82,7 @@ export function startRooms(showFailure) {
       view.effects.happened(events);
       view.render(s, real, screen.out, screen.w, screen.h);
       screen.show();
-      sound.update(s, events.map((e) => e.id));
+      sound.update(s, events.map((e) => e.id), sim.world.rooms.find((r) => r.id === s.room).outside ? 1 : 0);
       const text = lineFor(s) || (keyboard ? '' : strings.rooms.keyboard);
       if (text !== shown) line.textContent = shown = text;
       if (now && document.getElementById('fail')) document.getElementById('fail').remove();
