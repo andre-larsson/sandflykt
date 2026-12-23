@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>%TITLE%</title>
+    <meta name="claude:search" content="A prototype of a side-view exploration game on a dark autumn beach, in 32-bit style pixel art. You walk, rest in a fishing hut, find a small light and carry a figure inland, pausing for breath. Dusk, night, sea mist and lamplight, with no combat. A small metroidvania test slice." />
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --ink: #f7e3b4;
+        --dim: #a99aa0;
+        --night: #0a0d14;
+        --paper: #c3b4ae;
+        --paper-line: #928184;
+        --paper-ink: #1b1817;
+        --px: 2px; /* one pixel of the lettering, set by src/render/screen.js */
+        --picture-h: 100%;
+        --outline: var(--px) 0 var(--night), calc(-1 * var(--px)) 0 var(--night), 0 var(--px) var(--night),
+          0 calc(-1 * var(--px)) var(--night), var(--px) var(--px) var(--night), calc(-1 * var(--px)) var(--px) var(--night),
+          var(--px) calc(-1 * var(--px)) var(--night), calc(-1 * var(--px)) calc(-1 * var(--px)) var(--night);
+        --frame: 0 calc(-1 * var(--px)) currentColor, 0 var(--px) currentColor, calc(-1 * var(--px)) 0 currentColor,
+          var(--px) 0 currentColor;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--night);
+        color: var(--ink);
+        font: calc(12 * var(--px)) / 1.25 Letters, system-ui, 'Segoe UI', Roboto, sans-serif;
+        -webkit-font-smoothing: none;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      #picture {
+        position: fixed;
+        display: block;
+        image-rendering: crisp-edges;
+        image-rendering: pixelated;
+      }
+      .layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      /* Shown by CSS alone. The game removes it once the first frame is drawn. */
+      #fail {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 8px;
+        padding: 24px;
+        text-align: center;
+        font: 18px/1.5 system-ui, 'Segoe UI', Roboto, sans-serif;
+        background: var(--night);
+        z-index: 10;
+      }
+      #fail p {
+        margin: 0;
+        max-width: 34em;
+        visibility: hidden;
+        animation: show 0s 5s forwards;
+      }
+      #fail.now p {
+        visibility: visible;
+        animation: none;
+      }
+      #fail .detail {
+        color: var(--dim);
+        font-size: 15px;
+      }
+      @keyframes show {
+        to {
+          visibility: visible;
+        }
+      }
+
+      #words {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: center;
+        gap: calc(4 * var(--px));
+        padding: 0 calc(8 * var(--px)) max(calc(12 * var(--px)), env(safe-area-inset-bottom));
+        text-align: center;
+        text-shadow: var(--outline);
+      }
+      #line {
+        max-width: calc(300 * var(--px));
+        min-height: 1.25em;
+        text-wrap: balance;
+      }
+      #prompt {
+        min-height: calc(17 * var(--px));
+      }
+      #prompt kbd {
+        display: inline-block;
+        margin-right: calc(5 * var(--px));
+        padding: 0 calc(3 * var(--px)) 0 calc(4 * var(--px));
+        font: inherit;
+        text-shadow: none;
+        background: var(--night);
+        box-shadow: var(--frame);
+      }
+
+      #ending {
+        display: grid;
+        place-content: center;
+        padding: 24px;
+        text-align: center;
+        text-shadow: var(--outline);
+        opacity: 0;
+      }
+
+      #notebook {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: calc(8 * var(--px));
+        background: rgb(10 13 20 / 0.72);
+        z-index: 5;
+      }
+      #notebook[hidden] {
+        display: none;
+      }
+      #notebook section {
+        display: flex;
+        flex-direction: column;
+        width: min(calc(290 * var(--px)), 100%);
+        max-height: min(calc(270 * var(--px)), 100%);
+        padding: calc(9 * var(--px)) calc(11 * var(--px));
+        color: var(--paper-ink);
+        background: var(--paper);
+        box-shadow: var(--frame), inset 0 calc(-2 * var(--px)) var(--paper-line), inset calc(-2 * var(--px)) 0 var(--paper-line);
+      }
+      #notebook header,
+      #notebook footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      #notebook h1 {
+        margin: 0;
+        font: inherit;
+        color: #5e342c;
+      }
+      #notebook ol {
+        flex: 1;
+        margin: calc(5 * var(--px)) 0 calc(7 * var(--px));
+        padding: 0;
+        list-style: none;
+        overflow-y: auto;
+        scrollbar-color: var(--paper-line) transparent;
+        touch-action: pan-y;
+      }
+      #notebook li {
+        display: grid;
+        grid-template-columns: calc(44 * var(--px)) 1fr;
+        padding: calc(4 * var(--px)) 0;
+        border-top: var(--px) solid var(--paper-line);
+      }
+      #notebook li span {
+        color: #5e342c;
+      }
+      #notebook button {
+        min-height: 44px;
+        margin: calc(-5 * var(--px)) calc(-5 * var(--px)) calc(-5 * var(--px)) 0;
+        padding: 0 calc(5 * var(--px));
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-decoration: underline;
+        text-decoration-thickness: var(--px);
+        text-underline-offset: calc(2 * var(--px));
+        cursor: pointer;
+      }
+
+      #touch {
+        display: none;
+        position: fixed;
+        inset: auto 0 0 0;
+        padding: 0 max(18px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+        justify-content: space-between;
+        align-items: flex-end;
+        pointer-events: none;
+      }
+      #touch div {
+        display: flex;
+        gap: 16px;
+      }
+      #touch button {
+        width: 66px;
+        height: 66px;
+        padding: 0;
+        border: 0;
+        color: var(--dim);
+        background: rgb(10 13 20 / 0.62);
+        box-shadow: var(--frame);
+        pointer-events: auto;
+        touch-action: none;
+        display: grid;
+        place-items: center;
+      }
+      #touch button.held {
+        background: #37496c;
+      }
+      #touch button svg {
+        width: calc(11 * 1.5 * var(--px));
+        height: calc(11 * 1.5 * var(--px));
+        fill: var(--ink);
+        shape-rendering: crispEdges;
+        pointer-events: none;
+      }
+      #touch .act {
+        opacity: 0.45;
+      }
+      #touch .act.ready {
+        opacity: 1;
+        color: var(--ink);
+      }
+      #touch .book {
+        width: 52px;
+        height: 52px;
+        align-self: flex-end;
+      }
+      .touch #touch {
+        display: flex;
+      }
+      .touch #words {
+        padding-bottom: calc(max(20px, env(safe-area-inset-bottom)) + 80px);
+      }
+      .touch #prompt kbd {
+        display: none;
+      }
+      /* A phone on its side: the words go between the buttons. */
+      @media (orientation: landscape) {
+        .touch #words {
+          padding: 0 170px max(14px, env(safe-area-inset-bottom));
+        }
+      }
+      /* A tall screen: the picture is at the top, the words are under it. */
+      .below #words {
+        inset: var(--picture-h) 0 auto 0;
+        justify-content: flex-start;
+        padding: calc(7 * var(--px)) calc(8 * var(--px)) 0;
+      }
+      .below #ending {
+        inset: 0 0 auto 0;
+        height: var(--picture-h);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="fail" role="alert"><p>%FAIL%</p></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

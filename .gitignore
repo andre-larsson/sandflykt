@@ -1,0 +1,7 @@
+node_modules/
+dist/
+__pycache__/
+# Large, and can be made again from assets-src/wanted-images.tsv.
+assets-src/raw/
+# Enlarged views of the fitted art, written by tools/build_art.py.
+assets-src/fitted/
