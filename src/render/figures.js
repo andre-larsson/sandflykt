@@ -2,7 +2,9 @@
 // hand-set pixels, bodies and limbs are drawn from joints. Both face right here
 // and are turned over when they walk west. y grows upwards from the soles.
 
-import { BREATH, TIME } from '../sim/tuning.js';
+import { TIME } from '../sim/tuning.js';
+import { createPlayerMotion, sailorPose } from './motion.js';
+import { PPM } from './land.js';
 import { LAYER, clamp, createBitmap } from './frame.js';
 
 const SIZE = 112;
@@ -12,10 +14,10 @@ const RAD = Math.PI / 180;
 
 const PLAYER = {
   leg: [6.6, 6.4],
-  arm: [5.4, 5],
+  arm: [6, 5],
   torso: 11.5,
   legW: 4.3,
-  armW: 3.6,
+  armW: 2.8,
   hipW: 9,
   chestW: 8.2,
   ink: { coat: ['5e342c', '7b3b31', '9c413e', 'c44b42', 'e2664f'], leg: ['171d2e', '242f4a', '37496c', '566b91'], skin: ['a8694d', 'd99a74', 'f3c7a2'], boot: ['3a2620', '5e342c', '7f5537'] },
@@ -43,7 +45,7 @@ const SAILOR = {
   arm: [6.2, 6],
   torso: 12.5,
   legW: 4.4,
-  armW: 3.8,
+  armW: 3.1,
   hipW: 9,
   chestW: 8.6,
   skirt: 5,
@@ -68,44 +70,6 @@ const SAILOR = {
   neck: 4,
 };
 
-// Eight drawings per double step: thigh and knee in degrees, forward and bent.
-const WALK = [
-  [30, 6],
-  [20, 16],
-  [5, 8],
-  [-12, 5],
-  [-27, 16],
-  [-14, 50],
-  [12, 58],
-  [30, 28],
-];
-const HEAVY = [
-  [24, 14],
-  [15, 24],
-  [3, 18],
-  [-9, 14],
-  [-20, 22],
-  [-8, 44],
-  [10, 50],
-  [24, 34],
-];
-
-// Running: a longer reach, the heel high behind, and both feet off the ground
-// between the steps.
-const RUN = [
-  [44, 12],
-  [26, 26],
-  [4, 16],
-  [-20, 8],
-  [-38, 24],
-  [-22, 82],
-  [14, 96],
-  [40, 54],
-];
-const RUN_LIFT = [2, 0, 0, 1];
-// Pixels of ground covered by one double step.
-const STRIDE = { walk: 35, run: 58, heavy: 26 };
-
 export function createPuppets(art) {
   const spec = (p) => ({
     ...p,
@@ -115,6 +79,7 @@ export function createPuppets(art) {
   });
   const player = spec(PLAYER);
   const sailor = spec(SAILOR);
+  const sleeveShadow = art.ink('3a2620');
   const outline = art.ink('14110f');
   const stoneInk = [art.ink('fff3d6'), art.ink('f8db8f')];
   const bmp = createBitmap(SIZE, SIZE);
@@ -127,7 +92,7 @@ export function createPuppets(art) {
   };
 
   // A limb from a to b, light on its upper left side.
-  function limb(ax, ay, bx, by, w0, w1, ink) {
+  function limb(ax, ay, bx, by, w0, w1, ink, mask) {
     const dx = bx - ax;
     const dy = by - ay;
     const len2 = dx * dx + dy * dy || 1;
@@ -140,6 +105,7 @@ export function createPuppets(art) {
         const half = (w0 + (w1 - w0) * t) / 2;
         const d = Math.hypot(ex, ey);
         if (d > half) continue;
+        if (mask && !mask.includes(pix[(OY - y) * SIZE + OX + x])) continue;
         const side = (ex * 0.75 - ey * 0.6) / half; // -1 lit, 1 in shade
         dot(x, y, side > 0.45 ? ink[0] : side < -0.4 ? ink[2] : ink[1]);
       }
@@ -154,19 +120,29 @@ export function createPuppets(art) {
 
   const tip = (x, y, angle, len) => [x + Math.sin(angle) * len, y - Math.cos(angle) * len];
 
-  function legPoints(p, hipX, [thigh, knee]) {
-    const [kx, ky] = tip(hipX, 0, thigh * RAD, p.leg[0]);
-    const [fx, fy] = tip(kx, ky, (thigh - knee) * RAD, p.leg[1]);
-    return { kx, ky, fx, fy, hipX };
+  // Place the ankle first so a planted boot stays put. The knee is the
+  // forward intersection of circles around the hip and ankle.
+  function legPoints(p, hipY, [fx, lift]) {
+    const [thigh, shin] = p.leg;
+    const fy = lift + 2 - hipY;
+    const d = Math.hypot(fx, fy);
+    const along = (d * d + thigh * thigh - shin * shin) / (2 * d);
+    const bend = Math.sqrt(Math.max(0, thigh * thigh - along * along));
+    const kx = (fx * along - fy * bend) / d;
+    const ky = (fy * along + fx * bend) / d;
+    return { kx, ky, fx, fy, lift };
   }
 
   function drawLeg(p, hipY, l, far) {
     const i = p.ink.leg;
     const ink = far ? [i[0], i[0], i[1]] : [i[0], i[1], i[2]];
-    limb(l.hipX, hipY, l.kx, hipY + l.ky, p.legW + 0.6, p.legW, ink);
+    limb(0, hipY, l.kx, hipY + l.ky, p.legW + 0.6, p.legW, ink);
     limb(l.kx, hipY + l.ky, l.fx, hipY + l.fy, p.legW, p.legW - 0.7, ink);
     const boot = far ? { ...p.bootInk, c: p.bootInk.b } : p.bootInk;
-    stamp(p.boot, boot, Math.round(l.fx) - 2, Math.round(hipY + l.fy) + 1);
+    // Roll onto the toe, then point it down as the heel comes up.
+    const toe = l.fx < -3 && l.lift >= 1;
+    const rows = toe ? ['abbb.', 'acccb', '.aacc', '...aa'] : p.boot;
+    stamp(rows, boot, Math.round(l.fx) - 1, Math.round(l.lift) + 3);
   }
 
   // Trunk from hip to shoulder, row by row, so that it leans in whole pixels.
@@ -204,17 +180,24 @@ export function createPuppets(art) {
 
   function drawArm(p, sx, sy, upper, fore, far, hold) {
     const c = p.ink.coat;
-    const ink = far ? [c[0], c[0], c[1]] : [c[0], c[1], c[3]];
+    const ink = far ? [c[0], c[1], c[2]] : [c[1], c[2], c[4]];
+    // Swing the shoulder around the ribcage so the elbow clears the coat.
+    const swing = Math.sin(upper);
+    sx += swing * (swing < 0 ? 3 : 1);
     const [ex, ey] = tip(sx, sy, upper, p.arm[0]);
     const [hx, hy] = tip(ex, ey, fore, p.arm[1]);
+    const sleeve = (colors, extra, mask) => {
+      const width = p.armW + extra;
+      limb(sx, sy, ex, ey, width, width - 0.2, colors, mask);
+      limb(ex, ey, hx, hy, width - 0.2, width - 0.7, colors, mask);
+    };
     if (!far) {
-      // A dark seam, so that the arm stands out from the jacket.
-      const seam = [c[0], c[0], c[0]];
-      limb(sx + 0.6, sy - 1, ex + 0.6, ey, p.armW + 0.9, p.armW + 0.9, seam);
-      limb(ex + 0.6, ey, hx + 0.4, hy + 1, p.armW + 0.6, p.armW, seam);
+      // A one-pixel seam only where the sleeve crosses the coat. It must
+      // never fill in the gap between elbow and waist.
+      const shade = p === player ? sleeveShadow : outline;
+      sleeve([shade, shade, shade], 1.9, c);
     }
-    limb(sx, sy, ex, ey, p.armW, p.armW - 0.2, ink);
-    limb(ex, ey, hx, hy, p.armW - 0.2, p.armW - 0.6, ink);
+    sleeve(ink, 0);
     const s = p.ink.skin;
     const x = Math.round(hx);
     const y = Math.round(hy);
@@ -233,10 +216,9 @@ export function createPuppets(art) {
   }
 
   function body(p, pose) {
-    const legs = [legPoints(p, 0.8, pose.legs[0]), legPoints(p, -0.8, pose.legs[1])];
-    const low = Math.min(legs[0].fy, legs[1].fy);
-    const hipY = 2 - low + (pose.lift || 0);
-    const sx = Math.sin(pose.lean) * p.torso + (pose.x || 0);
+    const hipY = pose.hipY;
+    const legs = pose.feet.map((foot) => legPoints(p, hipY, foot));
+    const sx = Math.sin(pose.lean) * p.torso;
     const sy = hipY + Math.cos(pose.lean) * p.torso - (pose.sag || 0);
     return { legs, hipY, sx, sy };
   }
@@ -262,7 +244,8 @@ export function createPuppets(art) {
     drawLeg(p, b.hipY, b.legs[1], true);
     drawLeg(p, b.hipY, b.legs[0], false);
     drawTorso(p, 0, b.hipY, b.sx, b.sy);
-    stamp(p.head, p.headInk, ...headAt(p, b, pose.lean));
+    const face = pose.blink ? { ...p.headInk, e: p.headInk.s } : p.headInk;
+    stamp(p.head, face, ...headAt(p, b, pose.lean));
     const hand = drawArm(p, b.sx - 0.6, b.sy - 1.5, pose.arms[0][0], pose.arms[0][1], false, pose.hold);
     edge();
     return hand;
@@ -324,12 +307,7 @@ export function createPuppets(art) {
     }
   }
 
-  let stride = 0;
-  let lastX = null;
-  let lean = 0;
-  let still = 0;
-  let wasUp = false;
-  let landed = 9; // seconds since the feet came down from a jump
+  const animate = createPlayerMotion();
 
   return {
     bmp,
@@ -345,76 +323,18 @@ export function createPuppets(art) {
     // Draws the player, with the strandvaskare when he is carried.
     drawPlayer(frame, s, sx, sy, dt) {
       const p = s.player;
-      const moved = lastX === null ? 0 : Math.abs(p.x - lastX);
-      lastX = p.x;
-      // Winded, the player walks like someone with a weight on the back.
-      const heavy = p.carrying || p.winded;
-      const running = p.running && !heavy;
-      const up = p.air > 0;
-      landed = up ? 0 : wasUp ? dt : landed + dt;
-      wasUp = up;
-      if (moved < 1 && !up) stride += (moved * 20) / (heavy ? STRIDE.heavy : running ? STRIDE.run : STRIDE.walk);
-      const walking = Math.abs(p.vx) > 0.2;
-      still = walking ? 0 : still + dt;
-      if (!walking) stride = Math.round(stride * 2) / 2; // stop with the feet nearly together
-      const cycle = heavy ? HEAVY : running ? RUN : WALK;
-      const i = Math.floor((((stride % 1) + 1) % 1) * 8);
-      const spent = 1 - p.breath / BREATH.max;
-
-      // The back says how much breath is left.
-      const goal = p.carrying ? 0.3 + 0.55 * spent : (p.winded ? 0.2 : 0) + 0.16 * spent;
-      lean += (goal - lean) * Math.min(1, dt * 8);
-      const puff = still > 0.15 && spent > 0.12 ? Math.sin(s.time * (3.4 + 2.4 * spent)) : 0;
-      const forward = !walking || p.carrying ? 0 : running ? 0.24 : 0.07;
-      const pose = { lean: lean + forward, sag: puff > 0.2 ? 1 : 0, hold: p.light };
-      if (walking) pose.legs = [cycle[i], cycle[(i + 4) & 7]];
-      else if (p.carrying) pose.legs = [[14 + 8 * spent, 22 + 12 * spent], [-10, 12 + 8 * spent]];
-      else pose.legs = [[3, 2], [-4, 2]];
-      if (walking && running) pose.lift = RUN_LIFT[i & 3];
-      const swing = walking ? Math.cos(((i + 0.5) / 8) * Math.PI * 2) : 0;
-      const a = swing * (running ? 40 : 24) * RAD;
-      // A runner's elbows are bent.
-      const bend = !walking ? 0.23 : running ? 1.35 : 0.48;
-      pose.arms = [
-        [-a + pose.lean * 0.3, -a + bend],
-        [a + pose.lean * 0.3, a + bend],
-      ];
-      if (up) {
-        // Knees up on the way up, legs reaching for the ground on the way down.
-        const rising = p.vy > 0.8;
-        pose.lean = lean + (walking ? 0.16 : 0.04);
-        pose.lift = 0;
-        pose.legs = rising ? [[46, 84], [-24, 34]] : [[26, 30], [-16, 22]];
-        pose.arms = rising ? [[0.9, 1.9], [-0.7, -0.1]] : [[0.6, 1.1], [-0.9, -0.5]];
-      } else if (landed < 0.1) {
-        // The knees take the landing.
-        pose.sag = 1;
-        if (!walking) pose.legs = [[24, 44], [-6, 40]];
-      }
-      if (p.light) pose.arms[0] = [0.35 + lean * 0.5 - a * 0.15, 1.75 + lean * 0.35 - a * 0.1];
-      pose.swing = swing;
-      if (p.carrying) pose.arms[1] = [0.5 + lean, 1.5 + lean * 0.6];
-
+      const pose = animate(s, dt);
       const flip = p.facing < 0;
       const down = s.phase === 'fallen' && s.phaseT > 0.12 && s.phaseT < TIME.fallen - 0.6;
       const hand = p.carrying ? this.pair(pose) : person(player, pose);
       const sink = s.phase === 'drown' ? Math.min(42, Math.round(s.phaseT * 22)) : 0;
       show(frame, sx, sy - (down ? 3 : 0), flip, down, LAYER.figure, sink);
-      this.hand = { x: (flip ? -hand[0] : hand[0]) / 20, y: down ? 0.3 : hand[1] / 20 };
+      this.hand = { x: (flip ? -hand[0] : hand[0]) / PPM, y: down ? 0.3 : hand[1] / PPM };
     },
 
     drawSailor(frame, s, sx, sy) {
-      const v = s.vaskare;
-      const grave = v.state === 'grave';
-      const sway = Math.sin(s.time * 0.9) > 0.55 ? 1 : 0;
-      const pose = grave
-        ? { lean: 0, legs: [[2, 0], [-2, 0]], arms: [[0.12, 0.3], [0.1, 0.2]] }
-        : { lean: 0.09, sag: sway, legs: [[4, 4], [-5, 3]], arms: [[0.02, 0.1], [0.16, 0.24]] };
-      if (!v.standing && !grave) {
-        const i = Math.floor(s.time * 4) & 7;
-        pose.legs = [HEAVY[i], HEAVY[(i + 4) & 7]];
-      }
-      person(sailor, pose);
+      const grave = s.vaskare.state === 'grave';
+      person(sailor, sailorPose(s));
       show(frame, sx, sy, !grave, grave, LAYER.figure);
     },
   };

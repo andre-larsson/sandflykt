@@ -59,10 +59,10 @@ The radio can be skipped by a player who already knows the rule.
 ## Code
 
 - `src/sim/` holds all the rules, with no DOM. `tuning.js` has every number, `terrain.js` the height profiles, `sim.js` the game.
-- `src/render/` reads the simulation state and draws it. `view.js` puts a picture together, `strip.js` describes the place, `land.js` the ground and its plants, `sea.js` the sky and water, `props.js` the buildings and finds, `figures.js` the two people, `light.js` the darkness and the lamps, `screen.js` the size of the picture.
+- `src/render/` reads the simulation state and draws it. `view.js` puts a picture together, `strip.js` describes the place, `land.js` the ground and its plants, `sea.js` the sky and water, `props.js` the buildings and finds, `motion.js` the poses, `figures.js` the two people, `light.js` the darkness and the lamps, `screen.js` the size of the picture.
 - `src/art/` is the packed art. `tools/build_art.py` and `tools/build_font.py` write it, so do not edit it by hand.
 - `src/strings.js` has all text.
-- `test/run.js` is the scripted playthrough and the failure cases.
+- `test/run.js` checks the scripted playthrough, failure cases and character motion.
 - `attic/render3d/` is the old three.js renderer. It is not built. To use it again, put it back in `src/render/` and install three.
 
 In the browser console, `__game.state` is the live state. Helpers: `teleport(x, inside)`, `setSand(1 or 2)`, `setDark(0 to 1)`, `giveLight()`, `carry()`, `notebook()`, and the fields `timeScale`, `paused`, `view` and `screen`.
@@ -113,7 +113,9 @@ To add or replace a picture:
 
 `assets-src/raw/` and `assets-src/fitted/` are not in git. Without the raw pictures `npm run art` changes nothing in `src/art/`, so keep a copy of `raw/`. With `python3 tools/build_art.py --boxes`, missing pictures become plain hatched boxes.
 
-Drawn in code and not generated: both figures (`src/render/figures.js`; `node tools/figures.mjs out.png 5` shows all poses), the sky, the sea, the island, the grass of the kyrkogård, the amber, the stone, the radio and the font.
+The game draws both figures in code, along with the sky, the sea, the island, the grass of the kyrkogård, the amber, the stone, the radio and the font.
+
+Run `node tools/figures.mjs out.png 5` to see the figures side by side. The first six rows sample walking, sprinting and jumping in the simulation. The last two show the sailor, carrying and fatigue. To adjust a stride, edit the foot positions and hip heights in `src/render/motion.js`. The renderer bends the knees to reach the boots.
 
 ## Still placeholder
 

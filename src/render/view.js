@@ -66,6 +66,7 @@ export function createView(art, description) {
   const lens = new Lens();
 
   let frame = null;
+  let lastPoseTime = null;
   const grounds = {};
   const lands = {};
   const cam = { x: null, y: 0, inside: false };
@@ -188,7 +189,10 @@ export function createView(art, description) {
       const showsHim = v.state === 'grave' || (v.state === 'surf' && !p.inside);
       if (showsHim) puppets.drawSailor(frame, s, lens.x(v.state === 'grave' ? v.x : v.x), lens.y(v.y) - (v.state === 'grave' ? 1 : 2));
       if (!p.inside) props.finds(frame, lens, s, ground);
-      puppets.drawPlayer(frame, s, feetX, feetY, dt);
+      // Pose timing follows simulation time, including pause and slow motion.
+      const poseDt = lastPoseTime === null ? dt : Math.max(0, s.time - lastPoseTime);
+      puppets.drawPlayer(frame, s, feetX, feetY, poseDt);
+      lastPoseTime = s.time;
       drawPlants(frame, lens, ground, s.time, false, p.inside);
       if (!p.inside) {
         // Water nearer than the playfield. With the sea behind the trunks there is none.

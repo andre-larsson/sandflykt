@@ -1,6 +1,8 @@
 // Draws every pose of the two figures on one sheet, to look at while changing them.
 //   node tools/figures.mjs out.png [zoom]
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createSim } from '../src/sim/sim.js';
+import { PPM } from '../src/render/land.js';
 import { unpackArt } from '../src/render/art.js';
 import { createFrame, LAYER } from '../src/render/frame.js';
 import { createPuppets } from '../src/render/figures.js';
@@ -9,12 +11,13 @@ import { png } from './shoot.mjs';
 const dir = new URL('../src/art/', import.meta.url);
 const art = unpackArt(JSON.parse(readFileSync(new URL('atlas.json', dir))), ['data:,' + readFileSync(new URL('atlas-1.png', dir)).toString('base64')]);
 const [out, zoom = '5'] = process.argv.slice(2);
-const w = 560;
-const h = 315;
+const w = 504;
+const h = 424;
 const frame = createFrame(w, h);
 const puppets = createPuppets(art);
 const state = (p, more) => ({
   time: 1,
+  sand: 1,
   phase: 'play',
   phaseT: 0,
   player: { x: 0, vx: 0, vy: 0, air: 0, facing: 1, carrying: false, light: false, breath: 100, inside: false, ...p },
@@ -25,60 +28,45 @@ const settle = (s, x, y) => {
   for (let i = 0; i < 40; i++) puppets.drawPlayer({ dot() {} }, s, x, y, 0.1);
   puppets.drawPlayer(frame, s, x, y, 0);
 };
-// Walk cycle, eight drawings.
-const s = state({ vx: 4 });
-settle(state({}), 20, 45);
-settle(state({ light: true }), 50, 45);
-puppets.drawPlayer({ dot() {} }, s, 0, 0, 0.1);
-for (let i = 0; i < 8; i++) {
-  s.player.x += 35 / 20 / 8;
-  puppets.drawPlayer(frame, s, 85 + i * 32, 45, 0.02);
-}
-s.player.light = true;
-for (let i = 0; i < 8; i++) {
-  s.player.x += 35 / 20 / 8;
-  puppets.drawPlayer(frame, s, 85 + i * 32, 95, 0.02);
-}
-puppets.drawSailor(frame, state({}), 375, 50);
-puppets.drawSailor(frame, state({}, { vaskare: { state: 'grave' } }), 370, 90);
-settle(state({}, { phase: 'fallen', phaseT: 0.5 }), 30, 95);
-const c = state({ carrying: true, vx: -2, facing: 1, light: true });
-for (let i = 0; i < 6; i++) {
-  c.player.x += 26 / 20 / 6;
-  c.player.breath = 100 - i * 18;
-  for (let k = 0; k < 20; k++) puppets.drawPlayer({ dot() {} }, c, 0, 0, 0.1);
-  puppets.drawPlayer(frame, c, 30 + i * 44, 150, 0);
-}
-[100, 60, 25, 5].forEach((breath, i) => settle(state({ carrying: true, breath }), 300 + i * 32, 150));
-[100, 60, 25, 5].forEach((breath, i) => settle(state({ carrying: true, breath, light: true, facing: -1 }), 40 + i * 44, 205));
-
-// Run cycle, eight drawings, then the same with the light, then winded.
-const r = state({ vx: 6.8, running: true });
-puppets.drawPlayer({ dot() {} }, r, 0, 0, 0.1);
-for (let k = 0; k < 2; k++) {
-  r.player.light = k === 1;
-  for (let i = 0; i < 8; i++) {
-    r.player.x += 58 / 20 / 8;
-    for (let n = 0; n < 20; n++) puppets.drawPlayer({ dot() {} }, r, 0, 0, 0.1);
-    puppets.drawPlayer(frame, r, 30 + i * 44, 255 + k * 50, 0);
+// Sample actual motion at 60 Hz. Each new row starts with a fresh player.
+function sequence(y, input, start, every, light = false) {
+  const sim = createSim();
+  sim.debug.teleport(134);
+  if (light) sim.debug.giveLight();
+  const actor = createPuppets(art);
+  const hidden = { dot() {} };
+  for (let i = 0; i <= start + 11 * every; i++) {
+    sim.step(input(i - start), 1 / 60);
+    const column = (i - start) / every;
+    const visible = column >= 0 && Number.isInteger(column);
+    actor.drawPlayer(visible ? frame : hidden, sim.state, 21 + column * 42, y - Math.round(sim.state.player.air * PPM), 1 / 60);
   }
 }
-// A jump: up, over the top, down, and the landing.
-[{ air: 0.3, vy: 3 }, { air: 0.5, vy: 0 }, { air: 0.3, vy: -3 }].forEach((more, i) => {
-  const j = state({ vx: 4, ...more });
-  for (let n = 0; n < 20; n++) puppets.drawPlayer({ dot() {} }, j, 0, 0, 0.1);
-  puppets.drawPlayer(frame, j, 400 + i * 40, 255 - Math.round(more.air * 20), 0);
-});
-const down = state({ air: 0.2 });
-puppets.drawPlayer({ dot() {} }, down, 0, 0, 0.1);
-down.player.air = 0;
-puppets.drawPlayer(frame, down, 520, 255, 0.02);
+sequence(44, () => ({ right: true }), 30, 2);
+sequence(90, () => ({ right: true, run: true }), 45, 2);
+sequence(136, () => ({ right: true, run: true }), 45, 2, true);
+sequence(196, (i) => ({ jump: i > 0 }), 20, 3);
+sequence(256, (i) => ({ right: true, run: true, jump: i > 0 }), 45, 3);
+sequence(316, (i) => ({ right: true, run: true, jump: i > 0 }), 45, 3, true);
 
+const c = state({ carrying: true, vx: -2, facing: 1, light: true });
+for (let i = 0; i < 6; i++) {
+  c.player.x += 24 / PPM / 6;
+  c.player.breath = 100 - i * 18;
+  for (let k = 0; k < 20; k++) puppets.drawPlayer({ dot() {} }, c, 0, 0, 0.1);
+  puppets.drawPlayer(frame, c, 30 + i * 44, 368, 0);
+}
+[100, 60, 25, 5].forEach((breath, i) => settle(state({ carrying: true, breath }), 300 + i * 32, 368));
+[100, 60, 25, 5].forEach((breath, i) => settle(state({ carrying: true, breath, light: true, facing: -1 }), 40 + i * 44, 418));
+
+puppets.drawSailor(frame, state({}), 445, 368);
+puppets.drawSailor(frame, state({}, { vaskare: { state: 'grave' } }), 464, 411);
+settle(state({}, { phase: 'fallen', phaseT: 0.5 }), 476, 360);
 const tired = state({ vx: 2.4, winded: true, breath: 10 });
 for (let i = 0; i < 4; i++) {
-  tired.player.x += 26 / 20 / 4;
+  tired.player.x += 24 / PPM / 4;
   for (let n = 0; n < 20; n++) puppets.drawPlayer({ dot() {} }, tired, 0, 0, 0.1);
-  puppets.drawPlayer(frame, tired, 230 + i * 44, 205, 0);
+  puppets.drawPlayer(frame, tired, 230 + i * 44, 418, 0);
 }
 
 const z = Number(zoom);

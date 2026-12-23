@@ -3,6 +3,8 @@
 
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createPlayerMotion } from '../src/render/motion.js';
+import { PPM } from '../src/render/land.js';
 import { createSim, weightAt } from '../src/sim/sim.js';
 import { groundHeight, waterDepth } from '../src/sim/terrain.js';
 import { BREATH, BUNKER, DEPTH, JUMP, MOVE, PLACE, RADIO } from '../src/sim/tuning.js';
@@ -630,6 +632,55 @@ test('8e. a jump down the dune goes further than one on the flat', () => {
   assert.ok(down.far > flat.far * 1.25, `${down.far} against ${flat.far}`);
   assert.equal(g.p.y, groundHeight(g.p.x, 1));
   return `${flat.far.toFixed(1)} m on the flat, ${down.far.toFixed(1)} m down the east side of the ridge`;
+});
+
+test('8f. boots stay planted through stance and leave the ground during a sprint', () => {
+  for (const run of [false, true]) {
+    const g = new Player();
+    g.sim.debug.teleport(45); // level ground between 44 and 54
+    g.sim.debug.giveLight();
+    const animate = createPlayerMotion();
+    let last;
+    let flight = 0;
+    let planted = 0;
+    for (let i = 0; i < 80; i++) {
+      g.step({ right: true, run });
+      const { feet } = animate(g.s, DT);
+      if (i < 30) continue; // already at speed
+      const soles = feet.map(([x, y]) => Math.abs(y) < 1e-6 ? g.p.x * PPM + x : null);
+      if (soles.every((x) => x === null)) flight++;
+      soles.forEach((x, side) => {
+        if (x === null || last?.[side] == null) return;
+        assert.ok(Math.abs(x - last[side]) < 0.1, 'a planted foot slides');
+        planted++;
+      });
+      last = soles;
+    }
+    assert.ok(planted > 10);
+    assert.equal(flight > 0, run);
+  }
+});
+
+test('8g. jumps tuck, reach, absorb the landing and recover', () => {
+  const g = new Player();
+  const animate = createPlayerMotion();
+  const idle = animate(g.s, DT);
+  const step = () => {
+    g.step({ jump: true });
+    return animate(g.s, DT);
+  };
+  let pose = step();
+  while (g.p.vy > 0) pose = step();
+  assert.ok(pose.feet.every(([, y]) => y > 3), 'knees tucked at the top');
+  assert.deepEqual(animate(g.s, 0), pose, 'pausing holds the pose');
+  while (g.p.air > 0) {
+    const next = step();
+    if (g.p.air > 0) pose = next;
+  }
+  assert.ok(pose.feet.some(([, y]) => y < 1), 'foot reaches before contact');
+  assert.ok(step().hipY < idle.hipY - 1, 'knees bend on impact');
+  for (let i = 0; i < 15; i++) pose = step();
+  assert.equal(pose.hipY, idle.hipY);
 });
 
 test('9. every id the simulation can produce has a string', () => {
