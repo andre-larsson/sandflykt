@@ -1,7 +1,8 @@
 // Reads the simulation state and draws it. Never changes it.
 
 import { BREATH, BUNKER, PLACE, TIME } from '../sim/tuning.js';
-import { BAYER, LAYER, clamp, createFrame, smooth } from './frame.js';
+import { LAYER, clamp, createFrame, smooth } from './frame.js';
+import { createBreathBar } from './hud.js';
 import { createLight } from './light.js';
 import { PPM, RIM, createGround, drawPlants, paintLand, plant, sandPainter } from './land.js';
 import { ROOM, createProps } from './props.js';
@@ -36,18 +37,6 @@ class Lens {
     return this.camX + (sx - this.mid) / (PPM * f);
   }
 }
-
-// The breath bar is drawn after the light, in its own colours: outline, empty,
-// then the upper and lower row of what is left, pale or red.
-const rgba = (hex) => (0xff000000 | (parseInt(hex.slice(4, 6), 16) << 16) | (parseInt(hex.slice(2, 4), 16) << 8) | parseInt(hex.slice(0, 2), 16)) >>> 0;
-const BAR = {
-  w: 24,
-  h: 4,
-  edge: rgba('14110f'),
-  empty: rgba('2a2723'),
-  left: [rgba('fff3d6'), rgba('dfb97f')],
-  low: [rgba('e2664f'), rgba('c44b42')],
-};
 
 // How much light there is before any lamp, by place: the shelter of the wood.
 function openAt(shelter, x, lit = false) {
@@ -90,28 +79,7 @@ export function createView(art, description) {
     lens.aim(frame, cam.x, cam.y);
   }
 
-  // Breath, over the player's head. It is only there while some is missing, and
-  // comes and goes in a pattern of dots.
-  const bar = { shown: 0, full: 9 };
-  function drawBreath(s, out, w, h, feetX, feetY, dt) {
-    const p = s.player;
-    const missing = p.breath < BREATH.max;
-    bar.full = missing ? 0 : bar.full + dt;
-    const goal = s.phase === 'play' && bar.full < 0.5 ? 1 : 0;
-    bar.shown += clamp(goal - bar.shown, -dt * 3, dt * 8);
-    if (bar.shown <= 0) return;
-    const x0 = clamp(feetX - (BAR.w >> 1), 2, w - BAR.w - 2);
-    const y0 = clamp(feetY - (p.carrying ? 55 : 47), 2, h - BAR.h - 2);
-    const left = Math.ceil(((BAR.w - 2) * p.breath) / BREATH.max);
-    const ink = p.winded || p.breath < BREATH.runFrom ? BAR.low : BAR.left;
-    for (let y = 0; y < BAR.h; y++) {
-      for (let x = 0; x < BAR.w; x++) {
-        if (BAYER[((y & 3) << 2) | (x & 3)] >= bar.shown * 16) continue;
-        const rim = y === 0 || y === BAR.h - 1 || x === 0 || x === BAR.w - 1;
-        out[(y0 + y) * w + x0 + x] = rim ? BAR.edge : x <= left ? ink[y - 1] : BAR.empty;
-      }
-    }
-  }
+  const breathBar = createBreathBar();
 
   function lamps(s, feetX, feetY, ground) {
     const list = [];
@@ -238,7 +206,13 @@ export function createView(art, description) {
         fog: p.inside ? null : { near, amount: 0.5 + 0.5 * night, top: lens.horizon - 34, low: lens.horizon + 10, bottom: feetY + 30, drift: s.time },
         fade: fadeFor(s),
       });
-      drawBreath(s, out, w, h, feetX, feetY, dt);
+      breathBar.draw(out, w, h, {
+        x: feetX,
+        y: feetY - (p.carrying ? 55 : 47),
+        breath: p.breath / BREATH.max,
+        low: p.winded || p.breath < BREATH.runFrom,
+        show: s.phase === 'play',
+      }, dt);
     },
   };
 }

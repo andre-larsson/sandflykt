@@ -70,6 +70,22 @@ const SAILOR = {
   neck: 4,
 };
 
+// The same cap from behind, for climbing.
+const BACK_OF_HEAD = [
+  '...mmnn...',
+  '..mlmmnn..',
+  '.mmlmmmnn.',
+  '.mlmmmmnn.',
+  '.nmnmnmnd.',
+  '.dndndndd.',
+  '..hhhhhh..',
+  '..hhhhhh..',
+  '...hhhh...',
+  '...ssss...',
+];
+// A boot on its toes, sole turned back, for a leg that kneels.
+const KNEELING_BOOT = ['.bb', 'acb', 'abb'];
+
 export function createPuppets(art) {
   const spec = (p) => ({
     ...p,
@@ -307,10 +323,181 @@ export function createPuppets(art) {
     }
   }
 
+  // ---- the player given by points instead of angles, for the rooms ----
+
+  const wood = [art.ink('a05934'), art.ink('7f5537')];
+  const iron = art.ink('c7d5ce');
+
+  // The joint between two bones, for a limb from a to b. bend: 1 or -1, the
+  // side it folds to. A point out of reach is moved to where the limb ends.
+  function solve([ax, ay], [bx, by], l0, l1, bend) {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let d = Math.hypot(dx, dy) || 0.001;
+    const far = (l0 + l1) * 0.999;
+    if (d > far) {
+      dx *= far / d;
+      dy *= far / d;
+      d = far;
+    }
+    const along = clamp((d * d + l0 * l0 - l1 * l1) / (2 * d), -l0, l0);
+    const out = Math.sqrt(Math.max(0, l0 * l0 - along * along)) * bend;
+    return { mid: [ax + (dx * along - dy * out) / d, ay + (dy * along + dx * out) / d], end: [ax + dx, ay + dy] };
+  }
+
+  function drawSpear(tip, butt) {
+    const dx = tip[0] - butt[0];
+    const dy = tip[1] - butt[1];
+    const n = Math.hypot(dx, dy) || 1;
+    const [ux, uy] = [dx / n, dy / n];
+    // One pixel for each step along the longer way, so that the line is even.
+    const line = (x0, y0, x1, y1, ink) => {
+      const steps = Math.max(1, Math.round(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+      for (let i = 0; i <= steps; i++) dot(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, typeof ink === 'number' ? ink : ink[(i >> 2) % 5 === 4 ? 1 : 0]);
+    };
+    const neck = [Math.round(tip[0] - ux * 5), Math.round(tip[1] - uy * 5)];
+    line(butt[0], butt[1], neck[0], neck[1], wood);
+    // The three points are the same pixels set side by side, so that the fork
+    // stays a fork at every angle.
+    const [ax, ay] = [Math.round(-uy * 2), Math.round(ux * 2)];
+    const [px, py] = [Math.round(ux * 5), Math.round(uy * 5)];
+    for (const k of [-1, 0, 1]) line(neck[0] + ax * k, neck[1] + ay * k, neck[0] + ax * k + px, neck[1] + ay * k + py, iron);
+    line(neck[0] - ax, neck[1] - ay, neck[0] + ax, neck[1] + ay, iron);
+  }
+
+  // A trunk that may point anywhere, lit from above.
+  function drawTrunk(p, [hx, hy], [nx, ny]) {
+    const c = p.ink.coat;
+    const len = Math.hypot(nx - hx, ny - hy) || 1;
+    const [ux, uy] = [(nx - hx) / len, (ny - hy) / len];
+    for (let y = Math.floor(Math.min(hy, ny) - 7); y <= Math.max(hy, ny) + 7; y++) {
+      for (let x = Math.floor(Math.min(hx, nx) - 7); x <= Math.max(hx, nx) + 7; x++) {
+        const t = (x - hx) * ux + (y - hy) * uy;
+        const e = (y - hy) * ux - (x - hx) * uy; // over the back is positive when it lies forward
+        const end = Math.min(t + 2, len + 1.5 - t);
+        const half = (p.hipW / 2) * (end < 1 ? 0.72 : 1);
+        if (end < 0 || Math.abs(e) > half) continue;
+        const k = e / half;
+        dot(x, y, t < -1 ? c[0] : k > 0.45 ? c[3] : k > -0.35 ? c[2] : c[1]);
+      }
+    }
+  }
+
+  function drawHand([x, y], far) {
+    const s = player.ink.skin;
+    dot(x, y, s[far ? 0 : 1]);
+    dot(x + 1, y, s[far ? 0 : 1]);
+    dot(x, y - 1, s[0]);
+    dot(x + 1, y - 1, s[far ? 0 : 1]);
+  }
+
+  function drawReach(shoulder, hand, far, bend, low = 0) {
+    const p = player;
+    const c = p.ink.coat;
+    const { mid, end } = solve(shoulder, hand, p.arm[0], p.arm[1], bend);
+    // Seen from behind, a bent arm hangs from the hand instead of sticking out.
+    if (low > 0) [mid[0], mid[1]] = [mid[0] + (shoulder[0] + bend * 3 - mid[0]) * low, mid[1] + (shoulder[1] - 4.5 - mid[1]) * low];
+    const sleeve = (ink, extra, mask) => {
+      const w = p.armW + extra;
+      limb(...shoulder, ...mid, w, w - 0.2, ink, mask);
+      limb(...mid, ...end, w - 0.2, w - 0.7, ink, mask);
+    };
+    if (!far) sleeve([sleeveShadow, sleeveShadow, sleeveShadow], 1.9, c);
+    sleeve(far ? [c[0], c[1], c[2]] : [c[1], c[2], c[4]], 0);
+    drawHand(end, far);
+  }
+
+  function drawStep(hip, foot, knee, far) {
+    const p = player;
+    const i = p.ink.leg;
+    const ink = far ? [i[0], i[0], i[1]] : [i[0], i[1], i[2]];
+    const boot = far ? { ...p.bootInk, c: p.bootInk.b } : p.bootInk;
+    const ankle = [foot[0], foot[1] + 2];
+    const { mid, end } = knee ? { mid: knee, end: ankle } : solve(hip, ankle, p.leg[0], p.leg[1], 1);
+    limb(...hip, ...mid, p.legW + 0.6, p.legW, ink);
+    limb(...mid, ...end, p.legW, p.legW - 0.7, ink);
+    if (knee) stamp(KNEELING_BOOT, boot, Math.round(end[0]) - 2, Math.round(end[1]) + 1);
+    else stamp(p.boot, boot, Math.round(end[0]) - 1, Math.round(end[1]) + 1);
+  }
+
+  // j: hip and neck; feet, hands and (kneeling) knees as [near, far]; spear
+  // { tip, butt, held }. Everything in pixels from the soles, facing right.
+  function figure(j) {
+    pix.fill(0);
+    const { hip, neck, feet, hands, knees = [], spear } = j;
+    const shoulder = [neck[0] - 0.6, neck[1] - 1.5];
+    const lean = Math.atan2(neck[0] - hip[0], neck[1] - hip[1]);
+    if (j.behind) {
+      // From behind, on a ladder: the limbs are on the far side of the body.
+      for (const k of [0, 1]) {
+        const side = k ? 1 : -1;
+        const i = player.ink.leg;
+        const root = [hip[0] + side * 2, hip[1]];
+        const ankle = [feet[k][0], feet[k][1] + 2];
+        const { mid, end } = solve(root, ankle, player.leg[0], player.leg[1], -side);
+        // The knee mostly points away from the eye.
+        const knee = [(root[0] + end[0]) / 2 + clamp(mid[0] - (root[0] + end[0]) / 2, -2.5, 2.5), Math.max(mid[1], (root[1] + end[1]) / 2)];
+        limb(...root, ...knee, player.legW + 0.4, player.legW, [i[0], i[1], i[2]]);
+        limb(...knee, ...end, player.legW, player.legW - 0.7, [i[0], i[1], i[1]]);
+        stamp(['bbb', 'bcb', 'aaa'], player.bootInk, Math.round(end[0]) - 1, Math.round(end[1]) + 1);
+        const from = [neck[0] + side * 3.6, neck[1] - 1.5];
+        drawReach(from, hands[k], false, side, clamp((9 - (hands[k][1] - from[1])) / 6, 0, 1));
+      }
+      drawTorsoBehind(hip, neck);
+      if (spear) drawSpear(spear.tip, spear.butt);
+      stamp(BACK_OF_HEAD, player.headInk, Math.round(neck[0]) - 5, Math.round(neck[1]) + 10);
+      edge();
+      return;
+    }
+    drawReach(shoulder, hands[1], true, -1);
+    drawStep(hip, feet[1], knees[1], true);
+    if (spear && !spear.held) drawSpear(spear.tip, spear.butt);
+    if (Math.abs(lean) < 0.75) drawTorso(player, ...hip, ...neck);
+    else drawTrunk(player, hip, neck);
+    drawStep(hip, feet[0], knees[0], false);
+    const face = j.blink ? { ...player.headInk, e: player.headInk.s } : player.headInk;
+    // Held steeply it goes up behind the head, not across the face.
+    const steep = spear?.held && Math.abs(spear.tip[1] - spear.butt[1]) > 0.62 * Math.hypot(spear.tip[0] - spear.butt[0], spear.tip[1] - spear.butt[1]);
+    if (steep) drawSpear(spear.tip, spear.butt);
+    stamp(player.head, face, Math.round(neck[0] + Math.sin(lean) * 3 - 4.4), Math.round(neck[1] + 9.5 - Math.sin(lean) * 3.2));
+    if (spear?.held) {
+      if (!steep) drawSpear(spear.tip, spear.butt);
+      if (spear.held === 2) drawHand(solve(shoulder, hands[1], player.arm[0], player.arm[1], -1).end, true);
+    }
+    drawReach(shoulder, hands[0], false, -1);
+    edge();
+  }
+
+  function drawTorsoBehind([hx, hy], [nx, ny]) {
+    const c = player.ink.coat;
+    const y0 = Math.round(hy - 1);
+    const y1 = Math.round(ny + 1);
+    for (let y = y0; y <= y1; y++) {
+      const cx = hx + ((nx - hx) * (y - hy)) / Math.max(1, ny - hy);
+      const half = y > y1 - 2 ? 3 : 4.3;
+      const a = Math.round(cx - half);
+      const b = Math.round(cx + half) - 1;
+      for (let x = a; x <= b; x++) {
+        const k = (x - a) / Math.max(1, b - a);
+        dot(x, y, y === y0 ? c[0] : k < 0.35 ? c[3] : k < 0.8 ? c[2] : c[1]);
+      }
+      if (y > y0 && y < y1 - 3) dot(cx, y, c[1]); // the seam down the back
+    }
+  }
+
+  // The spear alone, on the floor or in a hand that cannot be seen.
+  function loose(tip, butt) {
+    pix.fill(0);
+    drawSpear(tip, butt);
+    edge();
+  }
+
   const animate = createPlayerMotion();
 
   return {
     bmp,
+    figure,
+    loose,
     person,
     pair,
     player,

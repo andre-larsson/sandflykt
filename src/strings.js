@@ -68,6 +68,23 @@ export const strings = {
 
   key: { interact: 'E' },
 
+  // The rooms, at index.html?rooms
+  rooms: {
+    hint: {
+      walk: 'A and D, or Left and Right: walk.',
+      crawl: 'S or Down: hold to crawl.',
+      heave: 'Space against an edge: heave yourself up.',
+      boards: 'The boards are rotten.',
+      ladder: 'S or Down: climb down. W or Up: climb up.',
+      shake: 'Left, right, left, right.',
+    },
+    message: {
+      spear: 'A ljuster. X or J: thrust.',
+    },
+    done: (time, grabs, lost, deaths) => `Out in ${time}. Grabs: ${grabs}. Hearts lost: ${lost}. Deaths: ${deaths}. R: start again.`,
+    keyboard: 'These rooms need a keyboard for now.',
+  },
+
   touch: {
     left: 'Walk left. Tap twice and hold to run',
     right: 'Walk right. Tap twice and hold to run',

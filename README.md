@@ -31,6 +31,29 @@ npm run art      # fits and packs the art again (needs Python with Pillow, numpy
 
 The notebook pauses the game.
 
+## The rooms
+
+`index.html?rooms` opens three test rooms in plain boxes: step 1 of [ROADMAP.md](ROADMAP.md). They have walls, ceilings, crawl ways, ladders, a spear, hearts and one strandvaskare. The rest of this file is about the first version. The rooms need a keyboard for now.
+
+| | Keyboard |
+|---|---|
+| Walk | Left/Right or A/D |
+| Crawl, climb down | Down or S, held |
+| Climb up | Up or W |
+| Jump, heave yourself up on an edge | Space |
+| Thrust | X or J |
+| Start again | R |
+
+How he fights, so do not read this before you have tried:
+
+- When his arms go up he will throw himself forward about half a second later. The spear does not stop him then.
+- Arms high: duck, or back off. Stooping low, which he does if you are crawling: stand up.
+- After a miss he stumbles for a second. That is the time to thrust. After a hit he reaches for you at once.
+- On your back he takes your breath. Left and right by turns shakes him off, also with no breath left. One grab costs one heart at most. He falls back the way he came, so it does not get you past him.
+- He does not see into the crawl way under the floor. He goes to where he last saw you, looks about, and wanders. He sees well ahead of him but hardly at all behind, so come up at his back.
+
+The rules are in `src/rooms/sim.js`, the numbers in `src/rooms/tuning.js`, and the rooms are drawn as text in `src/rooms/maps.js`. `test/rooms.js` plays them.
+
 ## Walkthrough
 
 1. You start at the ålabod. Walk left to the window and turn on the radio. One line of the sea weather gives the rule.
@@ -62,7 +85,8 @@ The radio can be skipped by a player who already knows the rule.
 - `src/render/` reads the simulation state and draws it. `view.js` puts a picture together, `strip.js` describes the place, `land.js` the ground and its plants, `sea.js` the sky and water, `props.js` the buildings and finds, `motion.js` the poses, `figures.js` the two people, `light.js` the darkness and the lamps, `screen.js` the size of the picture.
 - `src/art/` is the packed art. `tools/build_art.py` and `tools/build_font.py` write it, so do not edit it by hand.
 - `src/strings.js` has all text.
-- `test/run.js` checks the scripted playthrough, failure cases and character motion.
+- `src/rooms/` is the test rooms, with rules, picture and sound of their own. They share the figures, the light and the input with the first version.
+- `test/run.js` checks the scripted playthrough, failure cases and character motion. `test/rooms.js` does the same for the rooms.
 - `attic/render3d/` is the old three.js renderer. It is not built. To use it again, put it back in `src/render/` and install three.
 
 In the browser console, `__game.state` is the live state. Helpers: `teleport(x, inside)`, `setSand(1 or 2)`, `setDark(0 to 1)`, `giveLight()`, `carry()`, `notebook()`, and the fields `timeScale`, `paused`, `view` and `screen`.

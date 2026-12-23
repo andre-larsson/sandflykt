@@ -29,7 +29,7 @@ const icon = (name) => {
 };
 
 // The game's own letters. Without them the page falls back to a system font.
-function loadLetters() {
+export function loadLetters() {
   if (!window.FontFace) return;
   const face = new FontFace('Letters', `url(${letters})`);
   document.fonts.add(face);

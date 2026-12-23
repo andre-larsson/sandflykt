@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/run.js",
+    "test": "node test/run.js && node test/rooms.js",
     "art": "python3 tools/build_art.py && python3 tools/build_font.py",
     "shots": "node tools/shots.mjs",
     "play": "node tools/play.mjs"

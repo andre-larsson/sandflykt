@@ -15,10 +15,11 @@ const KEYS = {
 };
 const DOUBLE = 320; // ms between two presses that count as one double press
 
-export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
+// keys: which key does what. The rooms use their own, with up, down and thrust.
+export function createInput({ onFirstInput, onNotebook, isNotebookOpen, keys = KEYS }) {
   const held = new Set(); // sources: key codes and touch button names
-  const down = { left: 0, right: 0, interact: 0, run: 0, jump: 0 };
-  const tapped = { interact: false, jump: false }; // presses shorter than one simulation step
+  const down = { left: 0, right: 0, interact: 0, run: 0, jump: 0, up: 0, down: 0, thrust: 0 };
+  const tapped = { interact: false, jump: false, thrust: false }; // presses shorter than one simulation step
   let last = { action: null, at: 0 }; // the latest press of a direction
   let dash = null; // the direction that was pressed twice, while it is held
   const shown = {}; // touch buttons by action, to show which one runs
@@ -50,8 +51,8 @@ export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
   };
   const releaseAll = () => {
     held.clear();
-    down.left = down.right = down.interact = down.run = down.jump = 0;
-    tapped.interact = tapped.jump = false;
+    for (const action in down) down[action] = 0;
+    for (const action in tapped) tapped[action] = false;
     dash = null;
     show();
   };
@@ -64,7 +65,7 @@ export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
       if (!e.repeat) onNotebook();
       return;
     }
-    const action = KEYS[e.code];
+    const action = keys[e.code];
     if (!action) return;
     e.preventDefault();
     if (e.repeat) return;
@@ -75,7 +76,7 @@ export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
     press(e.code, action);
   });
   window.addEventListener('keyup', (e) => {
-    const action = KEYS[e.code];
+    const action = keys[e.code];
     if (!action) return;
     e.preventDefault();
     release(e.code, action);
@@ -111,8 +112,11 @@ export function createInput({ onFirstInput, onNotebook, isNotebookOpen }) {
         run: down.run > 0 || dash !== null,
         jump: down.jump > 0 || tapped.jump,
         interact: down.interact > 0 || tapped.interact,
+        up: down.up > 0,
+        down: down.down > 0,
+        thrust: down.thrust > 0 || tapped.thrust,
       };
-      tapped.interact = tapped.jump = false;
+      for (const action in tapped) tapped[action] = false;
       return input;
     },
   };

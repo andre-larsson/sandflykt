@@ -7,6 +7,7 @@ import { createView } from './render/view.js';
 import { createUI } from './ui.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
+import { startRooms } from './rooms/play.js';
 
 const STEP = 1 / 60;
 
@@ -102,7 +103,9 @@ function start() {
 }
 
 try {
-  start();
+  // index.html?rooms opens the test rooms of step 1 in ROADMAP.md.
+  if (new URLSearchParams(window.location.search).has('rooms')) startRooms(showFailure);
+  else start();
 } catch (err) {
   showFailure(err);
 }
